@@ -1,0 +1,16 @@
+[package]
+name = "hearport-android"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+hearport-spake2-provider = { path = "../../security/spake2-provider" }
+jni = "=0.21.1"
+opusic-sys = "=0.7.6"
+quiche = "=0.30.1"
+rand = "0.10"
+zeroize = "1.9"
