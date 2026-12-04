@@ -37,6 +37,7 @@ add_library(hearport_windows_platform STATIC
   src/sender_authentication.cpp
   src/sender_service.cpp
   src/usb_tunnel.cpp
+  src/android_accessory.cpp
   src/sender_host.cpp
   src/service_discovery.cpp
   src/wasapi_capture.cpp
@@ -55,7 +56,7 @@ else()
   target_compile_definitions(hearport_windows_platform PRIVATE HEARPORT_HAS_MSQUIC=0)
 endif()
 
-target_link_libraries(hearport_windows_platform PRIVATE ole32 avrt advapi32 crypt32 mfplat mfreadwrite mfuuid ws2_32 xmllite shlwapi dnsapi shell32 mmdevapi)
+target_link_libraries(hearport_windows_platform PRIVATE ole32 avrt advapi32 crypt32 mfplat mfreadwrite mfuuid ws2_32 xmllite shlwapi dnsapi shell32 mmdevapi setupapi winusb)
 
 add_executable(hearport_sender src/main.cpp)
 target_link_libraries(hearport_sender PRIVATE hearport_windows_platform)

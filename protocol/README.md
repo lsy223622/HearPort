@@ -49,7 +49,7 @@ Coordinated receivers can advertise bit `4096` in `ConnectRequest` to accept var
 
 ## USB Framing (`HPUQ`)
 
-Over USB (`usbmux`), encrypted QUIC packets are wrapped in `HPUQ` frames with an 8-byte header:
+The Apple usbmux tunnel and Android Open Accessory bulk transport carry encrypted QUIC packets in `HPUQ` frames with an 8-byte header:
 
 | Offset | Size | Field | Description |
 | --- | ---: | --- | --- |

@@ -8,6 +8,7 @@
 #include <shlwapi.h>
 #include <wrl/client.h>
 #include "hearport/windows/usb_tunnel.h"
+#include "android_accessory.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -156,6 +157,7 @@ bool IsUsbDeviceChange(std::span<const std::uint32_t> known,std::string_view xml
 bool IsUsbDeviceDetached(std::uint32_t device,std::string_view xml) { return DeviceDetached(device,Parse(xml)); }
 struct UsbTunnel::Impl {
   std::atomic<bool> stop{false}; std::atomic<long long> maximum_ms{100};
+  std::atomic<unsigned> quic_closes{0};
   std::thread worker; std::uint16_t port=0; StatusHandler status; LogHandler log;
   std::string last_status;
   std::chrono::steady_clock::time_point last_status_logged{};
@@ -257,6 +259,74 @@ struct UsbTunnel::Impl {
       }
     }
   }
+  void PumpAndroid(AndroidAccessory& accessory) {
+    const auto starting_close = quic_closes.load();
+    Socket udp(::socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP));
+    Nonblocking(udp.fd);
+    auto address=Address(port);
+    if(connect(udp.fd,reinterpret_cast<sockaddr*>(&address),sizeof(address)))
+      throw std::runtime_error("USB QUIC entrance unavailable");
+    auto identity=std::span<const std::byte>(peer_identity_frame);
+    while(!identity.empty()) {
+      Check();
+      identity=identity.subspan(accessory.Write(identity));
+    }
+    UsbPacketDecoder decoder;
+    UsbPacketQueue outgoing;
+    std::array<std::byte,16384> usb_data{};
+    std::array<std::byte,65536> udp_data{};
+    auto received_at=std::chrono::steady_clock::now();
+    std::optional<std::chrono::steady_clock::time_point> partial_since;
+    bool peer_started=false;
+    while(!stop) {
+      if(peer_started && quic_closes.load()!=starting_close) {
+        ReportStatus("Waiting for Android USB packets");
+        return;
+      }
+      const auto amount=accessory.Read(usb_data);
+      const auto now=std::chrono::steady_clock::now();
+      if(amount) {
+        std::vector<std::vector<std::byte>> packets;
+        if(!decoder.Push(std::span(usb_data).first(amount),packets))
+          throw std::runtime_error("Android USB invalid packet");
+        if(decoder.Complete()) partial_since.reset();
+        else if(!partial_since || !packets.empty()) partial_since=now;
+        for(const auto& packet:packets) {
+          const auto size=static_cast<int>(packet.size());
+          const auto sent=send(udp.fd,reinterpret_cast<const char*>(packet.data()),size,0);
+          if(sent!=size) {
+            if(sent<0 && WSAGetLastError()==WSAEWOULDBLOCK) continue;
+            throw std::runtime_error("Android USB UDP forwarding failed");
+          }
+          received_at=now;
+          if(!peer_started) {
+            peer_started=true;
+            ReportStatus("USB available");
+            if(log) log("usb_tunnel_connected transport=aoa");
+          }
+        }
+      }
+      if(now-received_at>(peer_started?std::chrono::seconds(15):std::chrono::seconds(5)) ||
+         (partial_since && now-*partial_since>std::chrono::seconds(5)))
+        throw std::runtime_error("Waiting for Android USB packets");
+      if(outgoing.Expired(now,std::chrono::milliseconds(maximum_ms.load())))
+        throw std::runtime_error("Android USB queue deadline exceeded");
+      for(unsigned i=0;i<32 && Ready(udp.fd,false,0);++i) {
+        const int size=recv(udp.fd,reinterpret_cast<char*>(udp_data.data()),static_cast<int>(udp_data.size()),0);
+        if(size<0) {
+          if(WSAGetLastError()==WSAEWOULDBLOCK || WSAGetLastError()==WSAECONNRESET) break;
+          throw std::runtime_error("Android USB UDP receive failed");
+        }
+        if(size>0 && !outgoing.Push(std::span(udp_data).first(static_cast<std::size_t>(size)),now))
+          throw std::runtime_error("Android USB queue overflow");
+      }
+      while(!outgoing.Front().empty() && !stop) {
+        if(outgoing.Expired(std::chrono::steady_clock::now(),std::chrono::milliseconds(maximum_ms.load())))
+          throw std::runtime_error("Android USB queue deadline exceeded");
+        outgoing.Consume(accessory.Write(outgoing.Front()));
+      }
+    }
+  }
   void Run() {
     WSADATA data; if(WSAStartup(MAKEWORD(2,2),&data)) { ReportStatus("USB socket unavailable"); return; }
     unsigned retry=1; std::size_t rotation=0;
@@ -273,7 +343,7 @@ struct UsbTunnel::Impl {
             } catch(const std::exception& e) { if(!stop) ReportStatus(e.what()); }
           }
           ++rotation;
-        } else ReportStatus("Waiting for USB iPad");
+        } else ReportStatus("Waiting for USB device");
         const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(retry);
         while(!stop && std::chrono::steady_clock::now()<until) if(Ready(events.fd,false) && DeviceChange(devices,Receive(events.fd))) break;
       } catch(const std::exception& e) {
@@ -295,5 +365,6 @@ bool UsbTunnel::Start(std::uint16_t port,std::span<const std::byte> spki_sha256,
   impl_->worker=std::thread([this] { impl_->Run(); }); return true;
 }
 void UsbTunnel::SetMaximumLatency(std::chrono::milliseconds maximum) { impl_->maximum_ms=std::clamp<long long>(maximum.count(),1,60000); }
+void UsbTunnel::OnQuicClosed() { ++impl_->quic_closes; }
 void UsbTunnel::Stop() { impl_->stop=true; if(impl_->worker.joinable()) impl_->worker.join(); }
 }

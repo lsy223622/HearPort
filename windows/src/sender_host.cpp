@@ -12,7 +12,10 @@ SenderHost::SenderHost(QuicServerOptions options,std::filesystem::path root)
     services_[i]=std::make_unique<SenderService>(endpoint);
     authentications_[i]=std::make_unique<SenderAuthentication>(*services_[i],options.certificate_spki_sha256,ProtectedCredentialStore{},root,pairing_);
     services_[i]->SetControlHandler([this,i](auto bytes) { return authentications_[i]->HandleControlPayload(bytes); });
-    services_[i]->SetClosedHandler([this,i] { authentications_[i]->Reset(); });
+    services_[i]->SetClosedHandler([this,i] {
+      authentications_[i]->Reset();
+      if(i) tunnel_.OnQuicClosed();
+    });
     services_[i]->SetResetHandler([this,i] { authentications_[i]->OnCaptureReset(); });
     services_[i]->SetDebugEndedHandler([this,i](auto id,auto reason) { authentications_[i]->OnDebugSessionEnded(id,reason); });
     services_[i]->SetActivationHandler([this,i] { return Activate(i); });

@@ -39,7 +39,7 @@ class SenderHost {
   bool started_=false;
   std::atomic<bool> stopping_{true};
   ConnectionHandler handler_;
-  std::string usb_status_="Waiting for USB iPad";
+  std::string usb_status_="Waiting for USB device";
   UsbTunnel tunnel_;
   ServiceDiscovery discovery_;
 };

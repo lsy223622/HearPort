@@ -43,6 +43,7 @@ class UsbTunnel {
   ~UsbTunnel();
   bool Start(std::uint16_t quic_port, std::span<const std::byte> spki_sha256, StatusHandler status, LogHandler log);
   void SetMaximumLatency(std::chrono::milliseconds);
+  void OnQuicClosed();
   void Stop();
  private:
   struct Impl;
