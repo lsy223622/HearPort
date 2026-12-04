@@ -54,7 +54,8 @@ bool SenderAuthentication::OpenPairingWindow() {
 
 std::string SenderAuthentication::pairing_pin() const {
   std::lock_guard lock(pairing_->mutex);
-  if (!pairing_->ready) return {};
+  if (!pairing_->ready ||
+      !pairing_->window.IsOpen(security::PairingWindow::Clock::now())) return {};
   return std::string(reinterpret_cast<const char*>(pairing_->pin.data()),
                      pairing_->pin.size());
 }
@@ -175,7 +176,7 @@ bool SenderAuthentication::HandleConnect(
       (envelope.feature_bits & wire::kFeatureAdaptivePcm) != 0);
 
   if (envelope.auth_mode == AuthMode::remembered) {
-    const auto credential = credential_store_.Load();
+    const auto credential = credential_store_.Load(envelope.bytes1);
     if (!credential.has_value() ||
         !security::ConstantTimeEqual(
             Span(credential->windows_spki_sha256),
@@ -492,12 +493,13 @@ bool SenderAuthentication::HandleControlPayload(
       if (envelope->reason == 3) {
         // A stale session must not revoke a newer pairing made on another route.
         std::lock_guard pairing_lock(pairing_->mutex);
-        const auto credential = credential_store_.Load();
+        const auto credential = session_credential_
+            ? credential_store_.Load(session_credential_->peer_id) : std::nullopt;
         if (credential && session_credential_ &&
             security::ConstantTimeEqual(Span(credential->peer_id), Span(session_credential_->peer_id)) &&
             security::ConstantTimeEqual(Span(credential->pair_secret), Span(session_credential_->pair_secret)) &&
             security::ConstantTimeEqual(Span(credential->windows_spki_sha256), Span(session_credential_->windows_spki_sha256)) &&
-            !credential_store_.Remove()) {
+            !credential_store_.Remove(session_credential_->peer_id)) {
           return Fail(ErrorCode::internal, "unable to remove revoked pairing");
         }
       }

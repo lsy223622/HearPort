@@ -22,6 +22,7 @@ struct QuicServerOptions {
   bool has_certificate_spki_sha256 = false;
   bool network_probe = false;
   bool loopback_only = false;
+  bool listen = true;
   std::function<void(std::string_view)> diagnostic_log;
 };
 
@@ -68,6 +69,8 @@ class QuicServer {
   virtual void StopReliableAudio() = 0;
   virtual void CloseConnection() = 0;
   virtual std::uint16_t LocalPort() const = 0;
+  virtual void AddReceiverSlot(QuicServer& slot) = 0;
+  virtual void StopListening() = 0;
   virtual void Stop() = 0;
 };
 

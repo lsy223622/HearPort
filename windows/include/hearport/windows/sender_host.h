@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include "hearport/windows/sender_authentication.h"
 #include "hearport/windows/connection_selection.h"
 #include "hearport/windows/usb_tunnel.h"
@@ -10,10 +11,13 @@ class SenderHost {
   SenderHost(QuicServerOptions options,std::filesystem::path report_root);
   ~SenderHost();
   void Configure(const std::function<void(SenderService&)>& configure);
+  void ConfigurePcmLimits(PcmResolution limits);
   bool Start();
   void Stop(std::uint32_t reason = 1);
   bool OpenPairingWindow();
   bool RemovePairing();
+  void SetAllowMultiple(bool enabled);
+  unsigned connected_count() const;
   std::string pairing_pin() const;
   SenderService& service();
   SystemVolumeState SystemVolume();
@@ -25,15 +29,21 @@ class SenderHost {
  private:
   bool Activate(unsigned index);
   void Connected(unsigned index,bool connected,bool reliable);
+  void ReportConnection();
   SenderAuthentication* ActiveAuthentication();
-  std::unique_ptr<SenderService> services_[2];
-  std::unique_ptr<SenderAuthentication> authentications_[2];
+  static constexpr unsigned kReceiverSlots = 5;
+  static constexpr unsigned kUsbSlot = 1;
+  std::unique_ptr<SenderService> services_[kReceiverSlots];
+  std::unique_ptr<SenderAuthentication> authentications_[kReceiverSlots];
+  std::array<bool, kReceiverSlots> ready_{};
+  std::array<bool, kReceiverSlots> reliable_{};
   std::shared_ptr<SenderPairingState> pairing_;
   QuicServerOptions options_;
   mutable std::mutex mutex_;
   std::mutex activation_mutex_;
   std::condition_variable selected_condition_;
   bool has_selected_ = false;
+  bool diagnostic_ = false;
   ConnectionSelection selection_;
   unsigned last_=0;
   bool started_=false;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <span>
 
 #include "hearport/security/remembered_auth.h"
 
@@ -16,7 +17,10 @@ class ProtectedCredentialStore {
   ProtectedCredentialStore& operator=(ProtectedCredentialStore&&) noexcept = default;
 
   bool Save(const security::RememberedCredential& credential) const noexcept;
-  std::optional<security::RememberedCredential> Load() const noexcept;
+  std::optional<security::RememberedCredential> Load(
+      std::span<const std::byte> peer) const noexcept;
+  bool HasAny() const noexcept;
+  bool Remove(std::span<const std::byte> peer) const noexcept;
   bool Remove() const noexcept;
 };
 

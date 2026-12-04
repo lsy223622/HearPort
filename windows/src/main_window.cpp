@@ -142,10 +142,11 @@ struct MainWindow::Impl {
   std::array<StackPanel, 3> pages{nullptr, nullptr, nullptr};
   TextBlock status{nullptr}, detail{nullptr}, computer{nullptr}, audio{nullptr}, port_status{nullptr};
   TextBlock pairing{nullptr}, certificate{nullptr}, diagnostic{nullptr}, percentage{nullptr};
-  Button sender{nullptr}, pair{nullptr}, hide{nullptr};
+  Button sender{nullptr}, pair{nullptr}, unpair_all{nullptr}, hide{nullptr};
   Grid volume_row{nullptr};
   Border volume_card{nullptr};
   ConnectionLogo connection_logo;
+  unsigned logo_count = 0;
   bool logo_running = false;
   bool logo_connected = false, logo_usb = false;
   LinkStability logo_stability = LinkStability::unknown;
@@ -154,9 +155,10 @@ struct MainWindow::Impl {
   ComboBox capture_source{nullptr};
   TextBox pcm_rate{nullptr}, pcm_bits{nullptr};
   TextBlock port{nullptr};
-  ToggleSwitch logging{nullptr}, startup{nullptr};
+  ToggleSwitch logging{nullptr}, startup{nullptr}, multiple{nullptr};
   bool updating_capture = false;
   bool updating_startup = false;
+  bool updating_multiple = false;
   bool updating_volume = false;
   bool dragging = false;
   std::uint32_t drag_start = 0;
@@ -342,7 +344,7 @@ struct MainWindow::Impl {
     const auto high_contrast = winrt::Windows::UI::ViewManagement::AccessibilitySettings().HighContrast();
     const bool dark = connection_logo.view.ActualTheme() == ElementTheme::Dark;
     const auto rgb = high_contrast ? GetSysColor(COLOR_WINDOWTEXT)
-                                   : LinkColor(logo_usb, logo_stability, dark);
+                                   : LinkColor(logo_usb && logo_count <= 1, logo_count > 1 ? LinkStability::unknown : logo_stability, dark);
     const Color color{255, GetRValue(rgb), GetGValue(rgb), GetBValue(rgb)};
     const wchar_t* title = Tr(L"Assessing link", L"正在评估链路");
     switch (logo_stability) {
@@ -352,8 +354,10 @@ struct MainWindow::Impl {
       default: break;
     }
     connection_logo.Update(logo_running, logo_connected, logo_usb, logo_stability, color,
-                           logo_connected && !high_contrast ? color : Color{});
-    const auto description = logo_connected ? title : Tr(L"iPad not connected", L"iPad 未连接");
+                           logo_connected && !high_contrast ? color : Color{}, logo_count);
+    const auto description = logo_count > 1
+        ? std::to_wstring(logo_count) + Tr(L" connected devices", L" 台设备已连接")
+        : std::wstring(logo_connected ? title : Tr(L"No devices connected", L"没有设备连接"));
     ToolTipService::SetToolTip(connection_logo.view, winrt::box_value(description));
     Automation::AutomationProperties::SetName(connection_logo.view, description);
   }
@@ -407,8 +411,8 @@ struct MainWindow::Impl {
 
     auto devices = Column(5);
     pairing = Label();
-    pair = Command(Tr(L"Pair new iPad", L"配对新 iPad"), MainAction::pair);
-    SettingRow(devices, Symbol::CellPhone, L"iPad", pair, pairing);
+    pair = Command(Tr(L"Pair device", L"配对设备"), MainAction::pair);
+    SettingRow(devices, Symbol::CellPhone, Tr(L"Devices", L"设备"), pair, pairing);
 
     volume_row = Columns({{24, GridUnitType::Pixel}, {1, GridUnitType::Auto},
                           {1, GridUnitType::Star}, {48, GridUnitType::Pixel}});
@@ -508,6 +512,14 @@ struct MainWindow::Impl {
     auto edit = Command(Tr(L"Edit", L"修改"), MainAction::port);
     Automation::AutomationProperties::SetAutomationId(edit, L"EditPort");
     SettingRow(connection, Symbol::World, Tr(L"Listening UDP port", L"监听 UDP 端口"), edit, port);
+    multiple = ToggleSwitch();
+    multiple.MinWidth(0);
+    const auto multiple_label = Tr(L"Allow simultaneous playback", L"允许多设备同时播放");
+    Automation::AutomationProperties::SetName(multiple, multiple_label);
+    multiple.Toggled([this](auto&&, auto&&) { if (!updating_multiple) action(MainAction::allow_multiple); });
+    SettingRow(connection, Symbol::Audio, multiple_label, multiple);
+    unpair_all = Command(Tr(L"Clear", L"清除"), MainAction::unpair_all);
+    SettingRow(connection, Symbol::CellPhone, Tr(L"Clear all pairings", L"清除所有配对"), unpair_all);
     certificate = Label();
     connection.Children().Append(certificate);
     pages[2].Children().Append(connection);
@@ -710,8 +722,9 @@ void MainWindow::SetStatus(const std::wstring& heading, const std::wstring& deta
   SetText(impl_->audio, audio);
   SetText(impl_->port_status, port);
 }
-void MainWindow::SetLinkStability(bool running, bool connected, bool usb, LinkStability stability) {
-  if (impl_->logo_running == running && impl_->logo_connected == connected && impl_->logo_usb == usb && impl_->logo_stability == stability) return;
+void MainWindow::SetLinkStability(bool running, bool connected, bool usb, LinkStability stability, unsigned connected_count) {
+  if (impl_->logo_running == running && impl_->logo_connected == connected && impl_->logo_usb == usb && impl_->logo_stability == stability && impl_->logo_count == connected_count) return;
+  impl_->logo_count = connected_count;
   impl_->logo_running = running;
   impl_->logo_connected = connected;
   impl_->logo_usb = usb;
@@ -727,7 +740,7 @@ void MainWindow::SetActions(bool running, bool sender_enabled, bool paired, bool
   }
   impl_->sender.Content(winrt::box_value(running ? Tr(L"Stop sender", L"停止发送服务") : Tr(L"Start sender", L"启动发送服务")));
   impl_->sender.IsEnabled(sender_enabled);
-  impl_->pair.Content(winrt::box_value(paired ? Tr(L"Unpair iPad", L"取消配对") : Tr(L"Pair new iPad", L"配对新 iPad")));
+  impl_->unpair_all.IsEnabled(paired && sender_enabled);
   impl_->pair.IsEnabled(pair_enabled);
 }
 void MainWindow::SetPairing(const std::wstring& text) { SetText(impl_->pairing, text); }
@@ -813,6 +826,12 @@ void MainWindow::SetAutoStart(bool enabled) {
   impl_->updating_startup = true;
   impl_->startup.IsOn(enabled);
   impl_->updating_startup = false;
+}
+bool MainWindow::allow_multiple() const { return impl_->multiple.IsOn(); }
+void MainWindow::SetAllowMultiple(bool enabled) {
+  impl_->updating_multiple = true;
+  impl_->multiple.IsOn(enabled);
+  impl_->updating_multiple = false;
 }
 void MainWindow::EnableHide(bool enabled) { impl_->hide.IsEnabled(enabled); }
 

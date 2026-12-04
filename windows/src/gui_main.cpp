@@ -68,7 +68,7 @@ std::wstring Tr(const wchar_t* english, const wchar_t* chinese) {
 }
 
 HICON DrawTrayIcon(int size, bool running, bool connected, bool usb,
-                  LinkStability stability, bool dark) {
+                  LinkStability stability, bool dark, unsigned connected_count) {
   BITMAPINFO info{};
   info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
   info.bmiHeader.biWidth = size;
@@ -108,6 +108,7 @@ HICON DrawTrayIcon(int size, bool running, bool connected, bool usb,
   const auto ink = contrast ? GetSysColor(COLOR_WINDOWTEXT)
                             : dark ? RGB(255,255,255) : RGB(27,27,27);
   const auto link = contrast ? GetSysColor(COLOR_HIGHLIGHT) : LinkColor(usb, stability, dark);
+  constexpr unsigned digits[]{0, 0, 0b111001111100111, 0b111001111001111, 0b101101111001001, 0b111100111001111};
   const auto covers = [](const Stroke& line, double x, double y) {
     const auto dx = line.x2 - line.x1, dy = line.y2 - line.y1;
     const auto t = std::clamp(((x - line.x1) * dx + (y - line.y1) * dy) / (dx * dx + dy * dy), 0.0, 1.0);
@@ -120,14 +121,19 @@ HICON DrawTrayIcon(int size, bool running, bool connected, bool usb,
       const auto px = (x + (sx + .5) / 4) * 16 / size;
       const auto py = (y + (sy + .5) / 4) * 16 / size;
       const auto hit = [&](const Stroke& stroke) { return covers(stroke, px, py); };
-      bool signal_hit = connected && usb && std::ranges::any_of(cable, hit);
-      if (connected && !usb) {
+      const bool multiple = connected_count > 1;
+      bool signal_hit = connected && !multiple && usb && std::ranges::any_of(cable, hit);
+      if (multiple && connected_count < std::size(digits) && px >= 10 && px < 13 && py >= 7 && py < 12) {
+        const auto bit = 14 - (static_cast<int>(py)-7)*3 - (static_cast<int>(px)-10);
+        signal_hit = ((digits[connected_count] >> bit) & 1u) != 0;
+      }
+      if (connected && !multiple && !usb) {
         for (int bar = 0; bar < LinkBars(stability); ++bar)
           signal_hit = signal_hit || std::ranges::any_of(signal[bar], hit);
       }
       const bool outline_hit = std::ranges::any_of(outline, hit) || (!running && hit(closed_edge));
       if (!signal_hit && !outline_hit) continue;
-      const auto color = signal_hit ? link : ink;
+      const auto color = signal_hit && !multiple ? link : ink;
       a += 255; r += GetRValue(color); g += GetGValue(color); b += GetBValue(color);
     }
     pixels[y * size + x] = (a / 16 << 24) | (r / 16 << 16) | (g / 16 << 8) | (b / 16);
@@ -330,7 +336,7 @@ class Application {
           volume_editing_ = editing;
           volume_position_ = value;
           if (editing) {
-            if (tray_popup_) tray_popup_->Update(connected_, usb_connected_, link_stability_, running_, value);
+            if (tray_popup_) tray_popup_->Update(connected_, usb_connected_, link_stability_, running_, value, ConnectedCount());
           } else {
             CommitVolume(changed);
           }
@@ -346,6 +352,7 @@ class Application {
       return 1;
     }
     hwnd_ = main_window_->handle();
+    main_window_->SetAllowMultiple(allow_multiple_);
     main_window_->ConfigurePcmLimits(pcm_limits_.rate, pcm_limits_.bits,
         [this](bool rate, unsigned value) {
           if (!SaveSetting(rate ? L"PcmSampleRateLimit" : L"PcmBitDepthLimit", value)) {
@@ -355,7 +362,7 @@ class Application {
           if (rate) pcm_limits_.rate = value;
           else pcm_limits_.bits = value;
           RefreshSystemPcm();
-          if (service_) service_->ConfigurePcmLimits(pcm_limits_);
+          if (host_) host_->ConfigurePcmLimits(pcm_limits_);
           UpdateStatus();
           return true;
         });
@@ -398,13 +405,15 @@ class Application {
   void FillTrayIcon(NOTIFYICONDATAW& icon) {
     const int size = GetSystemMetrics(SM_CXSMICON);
     if (auto replacement = DrawTrayIcon(size, running_, connected_, usb_connected_,
-                                       link_stability_, dark_)) {
+                                       link_stability_, dark_, ConnectedCount())) {
       if (tray_connection_icon_) DestroyIcon(tray_connection_icon_);
       tray_connection_icon_ = replacement;
     }
     icon.hIcon = tray_connection_icon_;
     std::wstring tip = Tr(L"HearPort not connected", L"HearPort 未连接");
-    if (connected_) {
+    if (ConnectedCount() > 1) {
+      tip = L"HearPort · " + std::to_wstring(ConnectedCount()) + Tr(L" connected devices", L" 台设备已连接");
+    } else if (connected_) {
       tip = usb_connected_ ? L"HearPort · USB" : Tr(L"HearPort · Network", L"HearPort · 网络");
       tip += link_stability_ == LinkStability::stable ? Tr(L" · Stable", L" · 稳定")
            : link_stability_ == LinkStability::variable ? Tr(L" · Fluctuating", L" · 波动")
@@ -424,9 +433,11 @@ class Application {
     Shell_NotifyIconW(NIM_MODIFY, &icon);
   }
 
+  unsigned ConnectedCount() const { return host_ ? host_->connected_count() : 0; }
+
   void UpdateLinkPresentation() {
-    main_window_->SetLinkStability(running_, connected_, connected_ && usb_connected_, link_stability_);
-    const TrayLink current{running_, connected_, connected_ && usb_connected_, link_stability_};
+    main_window_->SetLinkStability(running_, connected_, connected_ && usb_connected_, link_stability_, ConnectedCount());
+    const TrayLink current{running_, connected_, connected_ && usb_connected_, link_stability_, ConnectedCount()};
     if (current == tray_link_) return;
     tray_link_ = current;
     RefreshTrayIcon();
@@ -540,7 +551,7 @@ class Application {
     if (volume.percent && !volume_editing_ && !volume.adjusting) volume_position_ = *volume.percent;
     const auto value = volume_available_ ? std::optional{volume_position_} : std::nullopt;
     main_window_->SetVolume(value);
-    if (tray_popup_) tray_popup_->Update(connected_, usb_connected_, link_stability_, running_, value);
+    if (tray_popup_) tray_popup_->Update(connected_, usb_connected_, link_stability_, running_, value, ConnectedCount());
   }
 
   void UpdateLinkStability() {
@@ -757,8 +768,10 @@ class Application {
                   L"连接 iPad 后开始网络测试。");
       audio_label = Tr(L"Test data only; no audio is sent.",
                        L"仅传输测试数据，不发送音频。");
+    } else if (running_ && ConnectedCount() > 1) {
+      heading = std::to_wstring(ConnectedCount()) + Tr(L" devices connected", L" 台设备已连接");
     } else if (running_ && connected_) {
-      heading = usb_connected_ ? Tr(L"iPad connected via USB", L"iPad 已通过 USB 连接") : Tr(L"iPad connected via network", L"iPad 已通过网络连接");
+      heading = usb_connected_ ? Tr(L"Device connected via USB", L"设备已通过 USB 连接") : Tr(L"Device connected via network", L"设备已通过网络连接");
       if (service_) {
         const auto format = service_->audio_format();
         std::wostringstream description;
@@ -778,7 +791,7 @@ class Application {
       detail = Tr(L"iPad report received and saved in the diagnostics folder.",
                   L"iPad 报告已回收并保存到诊断文件夹。");
     } else if (running_) {
-      heading = Tr(L"Ready for iPad", L"已就绪，等待 iPad 连接");
+      heading = Tr(L"Ready for devices", L"已就绪，等待设备连接");
       const auto usb = host_ ? host_->usb_status() : std::string{};
       detail = usb.find("Apple device service unavailable") != std::string::npos
           ? Tr(L"Network ready. Install Apple device support for USB.", L"网络已就绪；USB 需要安装 Apple 设备支持服务。")
@@ -791,7 +804,7 @@ class Application {
                    : error_;
     }
     main_window_->SetActions(running_, !unpair_pending_, paired_,
-        !unpair_pending_ && (paired_ || (running_ && !connected_)));
+        !unpair_pending_ && running_);
     main_window_->SetCertificate(certificate_ready_
         ? Tr(L"Secure connection: certificate ready", L"安全连接：证书已就绪")
         : Tr(L"Secure connection: preparing certificate", L"安全连接：正在准备证书"));
@@ -802,6 +815,7 @@ class Application {
       const std::string pin = host_ ? host_->pairing_pin() : std::string{};
       if (pin.size() < 6) {
         pin_expires_.reset();
+        paired_ = hearport::windows::ProtectedCredentialStore{}.HasAny();
       } else {
         const auto seconds = std::chrono::ceil<std::chrono::seconds>(
             *pin_expires_ - Clock::now()).count();
@@ -830,7 +844,7 @@ class Application {
 
   void ForgetPairing() {
     if (unpair_pending_) return;
-    main_window_->Confirm(Tr(L"Unpair this iPad and end the current connection?", L"取消与 iPad 的配对并结束当前连接？"),
+    main_window_->Confirm(Tr(L"Clear all saved pairings and disconnect active devices?", L"清除所有已保存的配对并断开当前设备？"),
                          Tr(L"Unpair", L"取消配对").c_str(), [this] { RemovePairing(); });
   }
 
@@ -861,7 +875,7 @@ class Application {
                     bool calibration = false) {
     if (running_ || unpair_pending_) return;
     error_.clear();
-    paired_ = hearport::windows::ProtectedCredentialStore{}.Load().has_value();
+    paired_ = hearport::windows::ProtectedCredentialStore{}.HasAny();
     if (data_dir_.empty()) {
       error_ = Tr(L"Cannot find the local data folder.",
                   L"无法找到本地数据文件夹。");
@@ -904,6 +918,7 @@ class Application {
       if (music) service.ConfigureMusicTest(music);
       service.SetDebugOutputDirectory(data_dir_ / L"diagnostics");
     });
+    host_->SetAllowMultiple(allow_multiple_);
     service_ = &host_->service();
     diagnostics = service_->debug_duration();
     host_->SetConnectionHandler([this](bool connected, bool reliable, hearport::windows::PhysicalPath path) {
@@ -1240,7 +1255,20 @@ class Application {
 
   void HandleAction(MainAction action) {
     switch (action) {
-      case MainAction::pair: if (paired_) ForgetPairing(); else OpenPairing(); break;
+      case MainAction::pair: OpenPairing(); break;
+      case MainAction::unpair_all: ForgetPairing(); break;
+      case MainAction::allow_multiple: {
+        const auto enabled = main_window_->allow_multiple();
+        if (!SaveSetting(L"AllowMultipleReceivers", enabled ? 1 : 0)) {
+          main_window_->SetAllowMultiple(allow_multiple_);
+          main_window_->Notify(Tr(L"Could not save the playback setting.", L"无法保存播放设置。"));
+          break;
+        }
+        allow_multiple_ = enabled;
+        if (host_) host_->SetAllowMultiple(enabled);
+        UpdateStatus();
+        break;
+      }
       case MainAction::sender: ToggleSender(); break;
       case MainAction::live_test:
       case MainAction::network_test:
@@ -1295,7 +1323,7 @@ class Application {
         connected_ = wparam != 0;
         usb_connected_ = (lparam & 2) != 0;
         if (host_) service_ = &host_->service();
-        paired_ = hearport::windows::ProtectedCredentialStore{}.Load().has_value();
+        paired_ = hearport::windows::ProtectedCredentialStore{}.HasAny();
         if (connected_) {
           pin_expires_.reset();
           if (host_) host_->RequestSystemVolume(std::nullopt);
@@ -1376,6 +1404,7 @@ class Application {
   bool start_hidden_ = false;
   bool shutting_down_ = false;
   bool running_ = false;
+  bool allow_multiple_ = LoadPcmLimit(L"AllowMultipleReceivers", 1, 1) != 0;
   bool connected_ = false;
   bool usb_connected_ = false;
   std::optional<Clock::time_point> link_started_, last_link_poll_, last_link_response_, link_improvement_at_;
@@ -1389,6 +1418,7 @@ class Application {
     bool connected = false;
     bool usb = false;
     LinkStability stability = LinkStability::unknown;
+    unsigned count = 0;
     bool operator==(const TrayLink&) const = default;
   } tray_link_;
   HICON tray_connection_icon_ = nullptr;

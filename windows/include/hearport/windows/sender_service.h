@@ -51,6 +51,7 @@ class SenderService {
   void Stop();
   void SetActivationHandler(std::function<bool()> handler) { activation_handler_ = std::move(handler); }
   void SetBudgetHandler(std::function<void(std::uint32_t)> handler) { budget_handler_ = std::move(handler); }
+  QuicServer& quic_server() { return *quic_; }
   void SuspendForHandover();
   void NotifyUserStop(std::uint32_t reason = 1);
   void AcknowledgeEnd();

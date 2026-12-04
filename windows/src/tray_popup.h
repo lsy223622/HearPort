@@ -16,7 +16,7 @@ class TrayPopup {
   HRESULT Show(const RECT& anchor);
   void Hide();
   bool visible() const;
-  void Update(bool connected, bool usb, LinkStability stability, bool running, std::optional<std::uint32_t> volume);
+  void Update(bool connected, bool usb, LinkStability stability, bool running, std::optional<std::uint32_t> volume, unsigned connected_count);
 
  private:
   struct Impl;

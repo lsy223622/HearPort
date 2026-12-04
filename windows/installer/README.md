@@ -13,9 +13,10 @@ For iPad installation, quick start, and source build instructions, see the [Main
    HearPort advertises itself on the local network over Windows DNS-SD (`_hearport._udp`). Open HearPort on your iPad and pick your PC from the list. If discovery or Local Network permission is unavailable, enter the PC's hostname or IP address manually.
 
 2. **Pair with a PIN**  
-   On the Windows **Overview** tab, click **Pair new iPad** to show a temporary 6-digit PIN. On your iPad, choose **Pair and remember** and enter the PIN.
+   On the Windows **Overview** tab, click **Pair device** to show a temporary 6-digit PIN. On your iPad, choose **Pair and remember** and enter the PIN.
    - Pairing works identically over **LAN** or **USB** and enforces the same certificate pinning and SPAKE2 authentication.
-   - Choosing a one-time connection does not save credentials on either device.
+   - Choosing a one-time connection does not save credentials on either device. Remembered pairings are stored per receiver.
+   - **Settings → Allow simultaneous playback** lets multiple receivers play. When off, USB takes priority, and the first admitted network receiver keeps playback while USB is disconnected.
 
 3. **Identity & Certificate Reuse**  
    The GUI automatically generates and reuses a local TLS certificate. Replacing or deleting that certificate changes the PC's cryptographic identity and requires re-pairing your iPad.

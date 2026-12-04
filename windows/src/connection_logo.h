@@ -78,6 +78,15 @@ struct ConnectionLogo {
     figure.Segments().Append(cable_);
     geometry.Figures().Append(figure);
     marks_.back().Data(geometry);
+    count_ = TextBlock();
+    count_.Width(202);
+    count_.FontSize(222);
+    count_.TextAlignment(TextAlignment::Center);
+    count_.Foreground(ink_);
+    count_.Visibility(Visibility::Collapsed);
+    Canvas::SetLeft(count_, 793);
+    Canvas::SetTop(count_, 602);
+    children.Append(count_);
     timer_ = view.DispatcherQueue().CreateTimer();
     timer_.Interval(std::chrono::milliseconds(16));
     tick_ = timer_.Tick(winrt::auto_revoke, [this](auto&&, auto&&) { Advance(); });
@@ -98,10 +107,16 @@ struct ConnectionLogo {
   ~ConnectionLogo() { if (timer_) timer_.Stop(); }
 
   void Update(bool running, bool connected, bool usb, LinkStability stability,
-              winrt::Windows::UI::Color ink, winrt::Windows::UI::Color background = {}) {
-    const Appearance next{running ? 1.0 : 0.0, connected && usb ? 1.0 : 0.0,
-                          connected && !usb ? 1.0 : 0.0,
-                          connected && stability == LinkStability::unknown ? 1.0 : 0.0,
+              winrt::Windows::UI::Color ink, winrt::Windows::UI::Color background = {},
+              unsigned connected_count = 0) {
+    using winrt::Microsoft::UI::Xaml::Visibility;
+    const bool multiple = connected_count > 1;
+    count_.Visibility(multiple ? Visibility::Visible : Visibility::Collapsed);
+    if (multiple) count_.Text(std::to_wstring(connected_count));
+    for (const auto& mark : marks_) mark.Visibility(multiple ? Visibility::Collapsed : Visibility::Visible);
+    const Appearance next{running ? 1.0 : 0.0, connected && usb && !multiple ? 1.0 : 0.0,
+                          connected && !usb && !multiple ? 1.0 : 0.0,
+                          connected && !multiple && stability == LinkStability::unknown ? 1.0 : 0.0,
                           static_cast<double>(LinkBars(stability)), ink, background};
     if (next == target_) return;
     if (next.breath && !current_.breath) breath_start_ = Clock::now();
@@ -199,6 +214,7 @@ struct ConnectionLogo {
   std::array<winrt::Microsoft::UI::Xaml::Shapes::Path, 4> marks_{nullptr, nullptr, nullptr, nullptr};
   winrt::Microsoft::UI::Xaml::Media::BezierSegment cable_{nullptr};
   winrt::Microsoft::UI::Xaml::Media::SolidColorBrush ink_{nullptr};
+  winrt::Microsoft::UI::Xaml::Controls::TextBlock count_{nullptr};
   winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer timer_{nullptr};
   winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer::Tick_revoker tick_;
   winrt::Microsoft::UI::Xaml::Window::VisibilityChanged_revoker visibility_;

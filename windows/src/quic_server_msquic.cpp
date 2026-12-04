@@ -90,6 +90,10 @@ class MsQuicServer final : public QuicServer {
       api_ = nullptr;
       return false;
     }
+    if (!options_.listen) {
+      started_ = true;
+      return true;
+    }
 
     const QUIC_REGISTRATION_CONFIG registration_config{
         "HearPort", QUIC_EXECUTION_PROFILE_LOW_LATENCY};
@@ -454,6 +458,15 @@ class MsQuicServer final : public QuicServer {
 
   std::uint16_t LocalPort() const override { return local_port_; }
 
+  void AddReceiverSlot(QuicServer& slot) override {
+    receiver_slots_.push_back(static_cast<MsQuicServer*>(&slot));
+  }
+
+  void StopListening() override {
+    std::unique_lock lock(mutex_);
+    StopListeningLocked(lock);
+  }
+
   void Stop() override {
     std::unique_lock lock(mutex_);
     StopLocked(lock);
@@ -474,12 +487,30 @@ class MsQuicServer final : public QuicServer {
     if (event->Type != QUIC_LISTENER_EVENT_NEW_CONNECTION) {
       return QUIC_STATUS_SUCCESS;
     }
-    server->Log("quic_listener_new_connection");
+    const auto connection = event->NEW_CONNECTION.Connection;
+    auto* slot = server->Reserve(connection) ? server : nullptr;
+    for (auto* candidate : server->receiver_slots_) {
+      if (slot) break;
+      if (candidate->Reserve(connection)) slot = candidate;
+    }
+    if (!slot) return QUIC_STATUS_CONNECTION_REFUSED;
+    slot->Log("quic_listener_new_connection");
     server->api_->SetCallbackHandler(
-        event->NEW_CONNECTION.Connection,
-        reinterpret_cast<void*>(ConnectionCallback), server);
-    return server->api_->ConnectionSetConfiguration(
-        event->NEW_CONNECTION.Connection, server->configuration_);
+        connection, reinterpret_cast<void*>(ConnectionCallback), slot);
+    const auto status = server->api_->ConnectionSetConfiguration(connection, server->configuration_);
+    if (QUIC_FAILED(status)) {
+      std::lock_guard lock(slot->mutex_);
+      if (slot->pending_connection_ == connection) slot->pending_connection_ = nullptr;
+      slot->shutdown_condition_.notify_all();
+    }
+    return status;
+  }
+
+  bool Reserve(HQUIC connection) {
+    std::lock_guard lock(mutex_);
+    if (!started_ || closing_ || pending_connection_ || connection_) return false;
+    pending_connection_ = connection;
+    return true;
   }
 
   static QUIC_STATUS QUIC_API ConnectionCallback(
@@ -504,7 +535,8 @@ class MsQuicServer final : public QuicServer {
         {
           std::lock_guard lock(server->mutex_);
           api = server->api_;
-          if (server->started_ && !server->closing_ && server->connection_ == nullptr) {
+          if (server->started_ && !server->closing_ && server->pending_connection_ == connection) {
+            server->pending_connection_ = nullptr;
             server->connection_ = connection;
             server->ResetStatistics(connection);
             on_connected = server->callbacks_.on_connected;
@@ -631,6 +663,10 @@ class MsQuicServer final : public QuicServer {
           {
             std::lock_guard lock(server->mutex_);
             api = server->api_;
+            if (server->pending_connection_ == connection) {
+              server->pending_connection_ = nullptr;
+              server->closing_ = true;
+            }
             if (server->connection_ == connection) {
               tracked = true;
               server->closing_ = true;
@@ -655,10 +691,8 @@ class MsQuicServer final : public QuicServer {
           if (tracked && on_closed) {
             on_closed();
           }
-          if (tracked) {
-            { std::lock_guard lock(server->mutex_); server->closing_ = false; }
-            server->shutdown_condition_.notify_all();
-          }
+          { std::lock_guard lock(server->mutex_); server->closing_ = false; }
+          server->shutdown_condition_.notify_all();
         }
         break;
       default:
@@ -898,9 +932,7 @@ class MsQuicServer final : public QuicServer {
     Log(line.str());
   }
 
-  void StopLocked(std::unique_lock<std::mutex>& lock) {
-    started_ = false;
-    shutdown_condition_.wait(lock, [this] { return !closing_; });
+  void StopListeningLocked(std::unique_lock<std::mutex>& lock) {
     if (listener_ != nullptr && api_ != nullptr) {
       const auto listener = listener_;
       listener_ = nullptr;
@@ -908,12 +940,18 @@ class MsQuicServer final : public QuicServer {
       api_->ListenerClose(listener);
       lock.lock();
     }
-    if (connection_ != nullptr && api_ != nullptr) {
-      const auto connection = connection_;
+  }
+
+  void StopLocked(std::unique_lock<std::mutex>& lock) {
+    started_ = false;
+    StopListeningLocked(lock);
+    shutdown_condition_.wait(lock, [this] { return !closing_; });
+    const auto connection = connection_ ? connection_ : pending_connection_;
+    if (connection != nullptr && api_ != nullptr) {
       api_->ConnectionShutdown(connection, QUIC_CONNECTION_SHUTDOWN_FLAG_NONE,
                                0);
       shutdown_condition_.wait(lock, [this, connection] {
-        return connection_ != connection && !closing_;
+        return !connection_ && !pending_connection_ && !closing_;
       });
       control_stream_ = nullptr;
       audio_stream_ = nullptr;
@@ -955,6 +993,8 @@ class MsQuicServer final : public QuicServer {
   HQUIC configuration_ = nullptr;
   HQUIC listener_ = nullptr;
   HQUIC connection_ = nullptr;
+  HQUIC pending_connection_ = nullptr;
+  std::vector<MsQuicServer*> receiver_slots_;
   std::uint16_t local_port_ = 0;
   bool closing_ = false;
   HQUIC control_stream_ = nullptr;
@@ -1001,6 +1041,8 @@ namespace {
 
 class UnavailableQuicServer final : public QuicServer {
  public:
+  void AddReceiverSlot(QuicServer&) override {}
+  void StopListening() override {}
   bool Start(const QuicServerOptions&, QuicServerCallbacks) override {
     return false;
   }

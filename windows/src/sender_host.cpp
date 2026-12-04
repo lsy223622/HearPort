@@ -4,22 +4,26 @@
 namespace hearport::windows {
 SenderHost::SenderHost(QuicServerOptions options,std::filesystem::path root)
     :pairing_(std::make_shared<SenderPairingState>()),options_(options) {
-  for(unsigned i=0;i<2;++i) {
-    auto endpoint=options; endpoint.loopback_only=i==1; if(i) endpoint.port=0;
+  for(unsigned i=0;i<kReceiverSlots;++i) {
+    auto endpoint=options;
+    endpoint.loopback_only=i==kUsbSlot;
+    endpoint.listen=i<=kUsbSlot;
+    if(i) endpoint.port=0;
     endpoint.diagnostic_log=[this,i](std::string_view line) {
-      if(options_.diagnostic_log) options_.diagnostic_log(std::string(i?"path=usb ":"path=network ")+std::string(line));
+      if(options_.diagnostic_log) options_.diagnostic_log(std::string(i==kUsbSlot?"path=usb ":"path=network ")+std::string(line));
     };
     services_[i]=std::make_unique<SenderService>(endpoint);
     authentications_[i]=std::make_unique<SenderAuthentication>(*services_[i],options.certificate_spki_sha256,ProtectedCredentialStore{},root,pairing_);
     services_[i]->SetControlHandler([this,i](auto bytes) { return authentications_[i]->HandleControlPayload(bytes); });
     services_[i]->SetClosedHandler([this,i] {
       authentications_[i]->Reset();
-      if(i) tunnel_.OnQuicClosed();
+      if(i==kUsbSlot) tunnel_.OnQuicClosed();
     });
     services_[i]->SetResetHandler([this,i] { authentications_[i]->OnCaptureReset(); });
     services_[i]->SetDebugEndedHandler([this,i](auto id,auto reason) { authentications_[i]->OnDebugSessionEnded(id,reason); });
     services_[i]->SetActivationHandler([this,i] { return Activate(i); });
-    if(i) services_[i]->SetBudgetHandler([this](std::uint32_t ms) { tunnel_.SetMaximumLatency(std::chrono::milliseconds(ms)); });
+    if(i==kUsbSlot) services_[i]->SetBudgetHandler([this](std::uint32_t ms) { tunnel_.SetMaximumLatency(std::chrono::milliseconds(ms)); });
+    if(i>kUsbSlot) services_[0]->quic_server().AddReceiverSlot(services_[i]->quic_server());
     authentications_[i]->SetConnectionHandler([this,i](bool connected,bool reliable) { Connected(i,connected,reliable); });
   }
 }
@@ -27,15 +31,32 @@ SenderHost::~SenderHost() { Stop(); }
 void SenderHost::SetCalibrationRequestHandler(std::function<void(CalibrationOptions)> handler) {
   for(auto& authentication:authentications_) authentication->SetCalibrationRequestHandler(handler);
 }
+void SenderHost::ConfigurePcmLimits(PcmResolution limits) {
+  for(auto& service:services_) service->ConfigurePcmLimits(limits);
+}
 void SenderHost::Configure(const std::function<void(SenderService&)>& configure) {
   for(auto& service:services_) configure(*service);
   selection_.SetPinned(services_[0]->network_probe());
   selection_.SetKeepPath(services_[0]->debug_duration().has_value());
+  diagnostic_=services_[0]->network_probe() || services_[0]->debug_duration().has_value() || services_[0]->music_test();
 }
 bool SenderHost::Start() {
   if(started_) return false;
   { std::lock_guard lock(mutex_); stopping_=false; }
-  if(!services_[0]->Start()) { std::lock_guard lock(mutex_); stopping_=true; return false; }
+  if(!diagnostic_) {
+    for(unsigned i=kUsbSlot+1;i<kReceiverSlots;++i) {
+      if(!services_[i]->Start()) {
+        for(unsigned started=kUsbSlot+1;started<i;++started) services_[started]->Stop();
+        stopping_=true;
+        return false;
+      }
+    }
+  }
+  if(!services_[0]->Start()) {
+    for(unsigned i=kUsbSlot+1;i<kReceiverSlots;++i) services_[i]->Stop();
+    stopping_=true;
+    return false;
+  }
   started_=true;
   if(services_[0]->network_probe()) {
     std::lock_guard lock(mutex_); usb_status_="Network test uses network connection";
@@ -54,36 +75,68 @@ bool SenderHost::Start() {
 bool SenderHost::Activate(unsigned index) {
   std::lock_guard transition(activation_mutex_);
   if(stopping_) return false;
-  std::optional<std::uint64_t> previous;
+  std::vector<std::uint64_t> displaced;
   {
     std::lock_guard lock(mutex_);
-    previous=selection_.active();
-    if(!selection_.Activate(index+1,index?PhysicalPath::usb:PhysicalPath::network,services_[index]->authenticated_peer())) return false;
-    last_=index;
+    if(!selection_.Activate(index+1,index==kUsbSlot?PhysicalPath::usb:PhysicalPath::network,
+                            services_[index]->authenticated_peer(), &displaced)) return false;
+    for(auto id:displaced) ready_[id-1]=false;
+    last_=static_cast<unsigned>(*selection_.active()-1);
     has_selected_=true;
     selected_condition_.notify_all();
   }
-  if(previous && *previous!=index+1) services_[*previous-1]->SuspendForHandover();
+  for(auto id:displaced) services_[id-1]->SuspendForHandover();
   return true;
 }
 void SenderHost::Connected(unsigned index,bool connected,bool reliable) {
-  ConnectionHandler handler;
   {
     std::lock_guard lock(mutex_);
-    if(selection_.active()!=index+1) return;
+    if(!selection_.Contains(index+1)) return;
+    ready_[index]=connected;
+    reliable_[index]=reliable;
     if(!connected) selection_.Closed(index+1);
-    handler=handler_;
+    if(auto id=selection_.active()) last_=static_cast<unsigned>(*id-1);
   }
-  if(handler && !stopping_) handler(connected,reliable,index?PhysicalPath::usb:PhysicalPath::network);
+  ReportConnection();
+}
+void SenderHost::ReportConnection() {
+  std::lock_guard lock(mutex_);
+  if(!handler_ || stopping_) return;
+  const auto id=selection_.active();
+  const auto preferred=id && ready_[*id-1] ? *id-1 : kReceiverSlots;
+  if(preferred!=kReceiverSlots) {
+    handler_(true,reliable_[preferred],preferred==kUsbSlot?PhysicalPath::usb:PhysicalPath::network);
+    return;
+  }
+  const auto next=std::ranges::find(ready_,true);
+  if(next==ready_.end()) handler_(false,false,PhysicalPath::network);
+  else handler_(true,reliable_[next-ready_.begin()],next-ready_.begin()==kUsbSlot?PhysicalPath::usb:PhysicalPath::network);
+}
+unsigned SenderHost::connected_count() const {
+  std::lock_guard lock(mutex_);
+  return static_cast<unsigned>(std::ranges::count(ready_,true));
+}
+void SenderHost::SetAllowMultiple(bool enabled) {
+  std::lock_guard transition(activation_mutex_);
+  std::vector<std::uint64_t> displaced;
+  {
+    std::lock_guard lock(mutex_);
+    displaced=selection_.SetAllowMultiple(enabled && !diagnostic_);
+    for(auto id:displaced) ready_[id-1]=false;
+  }
+  for(auto id:displaced) services_[id-1]->SuspendForHandover();
+  if(!displaced.empty()) ReportConnection();
 }
 void SenderHost::Stop(std::uint32_t reason) {
   if(!started_) return;
   { std::lock_guard lock(mutex_); stopping_=true; }
   selected_condition_.notify_all();
+  services_[0]->quic_server().StopListening();
+  services_[kUsbSlot]->quic_server().StopListening();
   for(auto& service:services_) service->NotifyUserStop(reason);
   tunnel_.Stop(); discovery_.Stop();
   { std::lock_guard transition(activation_mutex_); }
-  for(auto& service:services_) service->Stop();
+  for(unsigned i=kReceiverSlots;i>0;--i) services_[i-1]->Stop();
   started_=false;
 }
 bool SenderHost::OpenPairingWindow() { return authentications_[0]->OpenPairingWindow(); }

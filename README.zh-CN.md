@@ -65,7 +65,7 @@ HearPort 可以把 iPad 变成 Windows 11 电脑的低延迟无线或有线音�
    在电脑上运行 `HearPort.exe`，同时打开 iPad 上的 **HearPort**。局域网内会通过 DNS-SD（`_hearport._udp`）自动发现电脑；如果没搜到，也可以在连接设置中手动输入主机名或 IP 地址。
 
 3. **首次配对**  
-   在 Windows 端的**概览（Overview）**页点击**配对新 iPad（Pair new iPad）**生成临时 6 位 PIN 码；在 iPad 端选择**配对并记住（Pair and remember）**并输入该 PIN 码（局域网或 USB 下均可完成配对）。
+   在 Windows 端的**概览（Overview）**页点击**配对设备（Pair device）**生成临时 6 位 PIN 码；在 iPad 端选择**配对并记住（Pair and remember）**并输入该 PIN 码（局域网或 USB 下均可完成配对）。Windows 分别保存每台设备的配对记录。在**设置**中打开**允许多设备同时播放**可同时发送给多台设备。关闭时 USB 优先，没有 USB 会话时由最先取得网络连接的设备播放。
 
 4. **开始播放（Wi-Fi 或 USB）**  
    配对完成后点击电脑即可开始推流。如需走有线传输，请安装 Apple 的 Windows 设备支持组件，用数据线连接 iPad、解锁屏幕并点按“信任此电脑”——**自动模式**会在 USB 就绪时优先走 USB，断开后自动切回 Wi-Fi。

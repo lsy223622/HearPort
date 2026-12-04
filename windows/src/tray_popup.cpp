@@ -117,6 +117,7 @@ struct TrayPopup::Impl {
   bool dragging = false;
   bool connected = false;
   bool usb = false;
+  unsigned connected_count = 0;
   LinkStability stability = LinkStability::unknown;
   bool running = false;
   std::optional<std::uint32_t> volume;
@@ -388,9 +389,9 @@ struct TrayPopup::Impl {
     using winrt::Windows::UI::Color;
     const bool dark = frame.ActualTheme() == ElementTheme::Dark;
     const bool high_contrast = winrt::Windows::UI::ViewManagement::AccessibilitySettings().HighContrast();
-    const auto rgb = high_contrast ? GetSysColor(COLOR_WINDOWTEXT) : LinkColor(usb, stability, dark);
+    const auto rgb = high_contrast ? GetSysColor(COLOR_WINDOWTEXT) : LinkColor(usb && connected_count <= 1, connected_count > 1 ? LinkStability::unknown : stability, dark);
     connection_logo.Update(running, connected, usb, stability,
-                           Color{255, GetRValue(rgb), GetGValue(rgb), GetBValue(rgb)});
+                           Color{255, GetRValue(rgb), GetGValue(rgb), GetBValue(rgb)}, {}, connected_count);
   }
 
   void UpdateChrome(ElementTheme theme) const {
@@ -730,7 +731,7 @@ HRESULT TrayPopup::Show(const RECT& anchor) {
   if (!impl_->window) {
     try {
       impl_->Create();
-      Update(impl_->connected, impl_->usb, impl_->stability, impl_->running, impl_->volume);
+      Update(impl_->connected, impl_->usb, impl_->stability, impl_->running, impl_->volume, impl_->connected_count);
       impl_->UpdateLink();
     } catch (const winrt::hresult_error& error) {
       OutputDebugStringW(error.message().c_str());
@@ -794,12 +795,13 @@ void TrayPopup::Hide() { impl_->Hide(); }
 
 bool TrayPopup::visible() const { return impl_->preparing || (impl_->app_window && impl_->app_window.IsVisible()); }
 
-void TrayPopup::Update(bool connected, bool usb, LinkStability stability, bool running, std::optional<std::uint32_t> volume) {
-  const bool link_changed = impl_->running != running || impl_->connected != connected || impl_->usb != usb || impl_->stability != stability;
+void TrayPopup::Update(bool connected, bool usb, LinkStability stability, bool running, std::optional<std::uint32_t> volume, unsigned connected_count) {
+  const bool link_changed = impl_->running != running || impl_->connected != connected || impl_->usb != usb || impl_->stability != stability || impl_->connected_count != connected_count;
   if (impl_->connected && !connected) impl_->unmuted_volume = 20;
   impl_->connected = connected;
   impl_->usb = usb;
   impl_->stability = stability;
+  impl_->connected_count = connected_count;
   impl_->running = running;
   impl_->volume = volume;
   if (!impl_->window) return;
@@ -813,8 +815,10 @@ void TrayPopup::Update(bool connected, bool usb, LinkStability stability, bool r
     impl_->power_label.Text(command);
     Automation::AutomationProperties::SetName(impl_->power_button, command);
   }
-  const auto title = connected ? Translate(L"HearPort connected", L"HearPort 已连接")
-                               : Translate(L"HearPort not connected", L"HearPort 未连接");
+  const auto title = connected_count > 1
+      ? std::to_wstring(connected_count) + Translate(L" connected devices", L" 台设备已连接")
+      : std::wstring(connected ? Translate(L"HearPort connected", L"HearPort 已连接")
+                               : Translate(L"HearPort not connected", L"HearPort 未连接"));
   if (impl_->state.Text() != title) impl_->state.Text(title);
   if (link_changed) impl_->UpdateLink();
   impl_->SetVolumeVisible(volume.has_value());

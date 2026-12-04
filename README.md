@@ -65,7 +65,7 @@ HearPort turns your iPad into a low-latency wireless or wired audio output for y
    Run `HearPort.exe` on Windows and open **HearPort** on your iPad. Your PC appears automatically via local DNS-SD (`_hearport._udp`). If auto-discovery is unavailable, enter the PC's hostname or IP address manually.
 
 3. **Pair once**  
-   On the Windows **Overview** tab, click **Pair new iPad** to generate a temporary 6-digit PIN. On your iPad, tap **Pair and remember** and enter the PIN. Pairing works over either LAN or USB.
+   On the Windows **Overview** tab, click **Pair device** to generate a temporary 6-digit PIN. On your iPad, tap **Pair and remember** and enter the PIN. Pairing works over either LAN or USB. Windows keeps each remembered receiver’s pairing separately. In **Settings**, enable **Allow simultaneous playback** to send audio to multiple receivers. With it off, USB takes priority and the first admitted network receiver keeps playback until it disconnects or USB takes over.
 
 4. **Start streaming (LAN or USB)**  
    Tap your paired PC on iPad to connect. For USB audio, install Apple's Windows device support, connect a data cable, unlock your iPad, and tap **Trust** if prompted — **Automatic** mode prefers USB whenever it is ready and returns to LAN when disconnected.

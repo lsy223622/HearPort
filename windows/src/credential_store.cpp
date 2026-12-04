@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <string_view>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -19,6 +20,8 @@ namespace hearport::windows {
 namespace {
 
 constexpr wchar_t kCredentialTarget[] = L"HearPort/v1/remembered";
+constexpr wchar_t kPeerPrefix[] = L"HearPort/v1/remembered/";
+constexpr wchar_t kPeerFilter[] = L"HearPort/v1/remembered/*";
 constexpr std::size_t kSerializedBytes =
     security::kPeerIdBytes + security::kPairSecretBytes +
     security::kSha256Bytes;
@@ -56,6 +59,32 @@ security::RememberedCredential Deserialize(
   return credential;
 }
 
+#if defined(_WIN32)
+auto PeerTarget(std::span<const std::byte> peer) noexcept {
+  std::array<wchar_t, std::size(kPeerPrefix) + 2 * security::kPeerIdBytes> target{};
+  constexpr std::wstring_view prefix(kPeerPrefix);
+  prefix.copy(target.data(), prefix.size());
+  constexpr wchar_t digits[] = L"0123456789abcdef";
+  auto index = prefix.size();
+  for (auto value : peer) {
+    const auto byte = std::to_integer<unsigned>(value);
+    target[index++] = digits[byte >> 4];
+    target[index++] = digits[byte & 15];
+  }
+  return target;
+}
+
+bool DeleteTarget(const wchar_t* target) noexcept {
+  return CredDeleteW(target, CRED_TYPE_GENERIC, 0) || GetLastError() == ERROR_NOT_FOUND;
+}
+
+bool IsPeerTarget(const wchar_t* target) noexcept {
+  const std::wstring_view name(target);
+  const std::wstring_view prefix(kPeerPrefix);
+  return name.starts_with(prefix) && name.size() == prefix.size() + 2 * security::kPeerIdBytes &&
+      name.substr(prefix.size()).find_first_not_of(L"0123456789abcdef") == std::wstring_view::npos;
+}
+#endif
 }  // namespace
 
 bool ProtectedCredentialStore::Save(
@@ -76,7 +105,8 @@ bool ProtectedCredentialStore::Save(
 
   CREDENTIALW stored{};
   stored.Type = CRED_TYPE_GENERIC;
-  stored.TargetName = const_cast<LPWSTR>(kCredentialTarget);
+  auto target = PeerTarget(credential.peer_id);
+  stored.TargetName = target.data();
   stored.CredentialBlobSize = protected_blob.cbData;
   stored.CredentialBlob = protected_blob.pbData;
   stored.Persist = CRED_PERSIST_LOCAL_MACHINE;
@@ -91,11 +121,11 @@ bool ProtectedCredentialStore::Save(
 #endif
 }
 
-std::optional<security::RememberedCredential> ProtectedCredentialStore::Load()
-    const noexcept {
+namespace {
 #if defined(_WIN32)
+std::optional<security::RememberedCredential> ReadTarget(const wchar_t* target) noexcept {
   PCREDENTIALW stored = nullptr;
-  if (!CredReadW(kCredentialTarget, CRED_TYPE_GENERIC, 0, &stored)) {
+  if (!CredReadW(target, CRED_TYPE_GENERIC, 0, &stored)) {
     return std::nullopt;
   }
   std::optional<security::RememberedCredential> result;
@@ -122,15 +152,63 @@ std::optional<security::RememberedCredential> ProtectedCredentialStore::Load()
   }
   CredFree(stored);
   return result;
+}
+#endif
+}  // namespace
+
+std::optional<security::RememberedCredential> ProtectedCredentialStore::Load(
+    std::span<const std::byte> peer) const noexcept {
+#if defined(_WIN32)
+  if (peer.size() != security::kPeerIdBytes) return std::nullopt;
+  auto result = ReadTarget(PeerTarget(peer).data());
+  if (!result) result = ReadTarget(kCredentialTarget);
+  if (result && security::ConstantTimeEqual(peer, result->peer_id)) return result;
 #else
+  (void)peer;
+#endif
   return std::nullopt;
+}
+
+bool ProtectedCredentialStore::HasAny() const noexcept {
+#if defined(_WIN32)
+  if (ReadTarget(kCredentialTarget)) return true;
+  DWORD count = 0;
+  PCREDENTIALW* records = nullptr;
+  if (!CredEnumerateW(kPeerFilter, 0, &count, &records)) return false;
+  bool found = false;
+  for (DWORD i = 0; i < count && !found; ++i)
+    found = records[i]->Type == CRED_TYPE_GENERIC && IsPeerTarget(records[i]->TargetName);
+  CredFree(records);
+  return found;
+#else
+  return false;
+#endif
+}
+
+bool ProtectedCredentialStore::Remove(std::span<const std::byte> peer) const noexcept {
+#if defined(_WIN32)
+  if (peer.size() != security::kPeerIdBytes || !DeleteTarget(PeerTarget(peer).data())) return false;
+  auto legacy = ReadTarget(kCredentialTarget);
+  return !legacy || !security::ConstantTimeEqual(peer, legacy->peer_id) || DeleteTarget(kCredentialTarget);
+#else
+  (void)peer;
+  return false;
 #endif
 }
 
 bool ProtectedCredentialStore::Remove() const noexcept {
 #if defined(_WIN32)
-  return CredDeleteW(kCredentialTarget, CRED_TYPE_GENERIC, 0) == TRUE ||
-         GetLastError() == ERROR_NOT_FOUND;
+  bool removed = DeleteTarget(kCredentialTarget);
+  DWORD count = 0;
+  PCREDENTIALW* records = nullptr;
+  if (!CredEnumerateW(kPeerFilter, 0, &count, &records))
+    return GetLastError() == ERROR_NOT_FOUND && removed;
+  for (DWORD i = 0; i < count; ++i) {
+    if (records[i]->Type == CRED_TYPE_GENERIC && IsPeerTarget(records[i]->TargetName))
+      removed = DeleteTarget(records[i]->TargetName) && removed;
+  }
+  CredFree(records);
+  return removed;
 #else
   return false;
 #endif

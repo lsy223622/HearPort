@@ -12,8 +12,8 @@
 #include "link_presentation.h"
 
 enum class MainAction {
-  pair, sender, live_test, network_test, music_test, log, reports,
-  results, detailed_logging, port, capture, auto_start, hide, exit
+  pair, unpair_all, sender, live_test, network_test, music_test, log, reports,
+  results, detailed_logging, port, capture, allow_multiple, auto_start, hide, exit
 };
 
 struct TestSettings {
@@ -45,7 +45,7 @@ class MainWindow {
   int page() const;
   void SetStatus(const std::wstring& heading, const std::wstring& detail,
                  const std::wstring& audio, const std::wstring& port);
-  void SetLinkStability(bool running, bool connected, bool usb, LinkStability stability);
+  void SetLinkStability(bool running, bool connected, bool usb, LinkStability stability, unsigned connected_count);
   void SetComputer(const std::wstring& text);
   void SetActions(bool running, bool sender_enabled, bool paired, bool pair_enabled);
   void SetPairing(const std::wstring& text);
@@ -62,6 +62,8 @@ class MainWindow {
   bool detailed_logging() const;
   bool auto_start() const;
   void SetAutoStart(bool enabled);
+  bool allow_multiple() const;
+  void SetAllowMultiple(bool enabled);
   void EnableHide(bool enabled);
   void Notify(std::wstring message);
   void Confirm(std::wstring message, const wchar_t* primary, std::function<void()> accepted);
