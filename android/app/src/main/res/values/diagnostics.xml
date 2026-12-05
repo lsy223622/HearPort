@@ -1,0 +1,22 @@
+<resources>
+    <string name="diagnostics">Diagnostics</string>
+    <string name="diagnostics_level">Logging level</string>
+    <string name="diagnostics_info">Info</string>
+    <string name="diagnostics_debug">Debug</string>
+    <string name="diagnostics_entries">Retained entries</string>
+    <string name="diagnostics_entry_count">%1$d</string>
+    <string name="diagnostics_size">Saved log size</string>
+    <string name="diagnostics_detailed">Detailed logging</string>
+    <string name="diagnostics_export">Save diagnostics file</string>
+    <string name="diagnostics_share">Share diagnostics</string>
+    <string name="diagnostics_clear">Clear diagnostics</string>
+    <string name="diagnostics_clear_confirm">Clear retained diagnostics?</string>
+    <string name="diagnostics_clear_action">Clear</string>
+    <string name="diagnostics_close">Close</string>
+    <string name="diagnostics_saved">Diagnostics saved.</string>
+    <string name="diagnostics_cleared">Diagnostics cleared.</string>
+    <string name="diagnostics_read_failed">Unable to read diagnostics.</string>
+    <string name="diagnostics_setting_failed">Unable to change logging level.</string>
+    <string name="diagnostics_export_failed">Unable to export diagnostics.</string>
+    <string name="diagnostics_clear_failed">Unable to clear diagnostics.</string>
+</resources>

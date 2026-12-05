@@ -111,4 +111,5 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
     implementation("androidx.media3:media3-session:1.8.0")
     implementation("com.google.protobuf:protobuf-javalite:4.31.1")
+    testImplementation("junit:junit:4.13.2")
 }

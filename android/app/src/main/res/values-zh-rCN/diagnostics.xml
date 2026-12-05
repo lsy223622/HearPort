@@ -1,0 +1,22 @@
+<resources>
+    <string name="diagnostics">诊断</string>
+    <string name="diagnostics_level">日志级别</string>
+    <string name="diagnostics_info">信息</string>
+    <string name="diagnostics_debug">调试</string>
+    <string name="diagnostics_entries">保留条目</string>
+    <string name="diagnostics_entry_count">%1$d</string>
+    <string name="diagnostics_size">日志大小</string>
+    <string name="diagnostics_detailed">详细日志</string>
+    <string name="diagnostics_export">保存诊断文件</string>
+    <string name="diagnostics_share">分享诊断日志</string>
+    <string name="diagnostics_clear">清除诊断日志</string>
+    <string name="diagnostics_clear_confirm">清除已保留的诊断日志？</string>
+    <string name="diagnostics_clear_action">清除</string>
+    <string name="diagnostics_close">关闭</string>
+    <string name="diagnostics_saved">已保存诊断文件。</string>
+    <string name="diagnostics_cleared">已清除诊断日志。</string>
+    <string name="diagnostics_read_failed">无法读取诊断日志。</string>
+    <string name="diagnostics_setting_failed">无法更改日志级别。</string>
+    <string name="diagnostics_export_failed">无法导出诊断日志。</string>
+    <string name="diagnostics_clear_failed">无法清除诊断日志。</string>
+</resources>
