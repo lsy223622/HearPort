@@ -130,6 +130,7 @@ class PlaybackService : MediaSessionService() {
                         super.onConnect(session, controller) else MediaSession.ConnectionResult.reject()
                 }
             }).build()
+        addSession(media)
         focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
@@ -231,7 +232,6 @@ class PlaybackService : MediaSessionService() {
         requestedUsb = false
         reconnectUntil = android.os.SystemClock.elapsedRealtime() + RECOVERY_MS
         transientLoss = false
-        addSession(media)
         mediaPhase = null
         updateMedia(PlaybackPhase.Connecting)
         startForeground(NOTIFICATION, notification(null))
@@ -414,7 +414,6 @@ class PlaybackService : MediaSessionService() {
             inFlight.forEach { it.job?.join() }
             attempts.clear()
             forgetId?.let { credentials.forget(it) }
-            removeSession(media)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
