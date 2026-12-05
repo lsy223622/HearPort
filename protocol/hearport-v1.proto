@@ -63,7 +63,7 @@ message DiagnosticsReportStart {
 
 message DiagnosticsReportChunk {
   bytes session_id = 1;         // exactly 16 bytes
-  uint32 chunk_index = 2;       // zero-based
+  optional uint32 chunk_index = 2; // zero-based; explicitly present even for index 0
   bytes chunk_data = 3;         // 1 through 60 KiB
 }
 

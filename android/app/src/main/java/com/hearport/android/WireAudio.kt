@@ -29,6 +29,7 @@ internal class ClockMapping {
 
     fun toLocal(remote: Long): Long? = samples.minByOrNull { it.delay }?.let { remote + it.offset }
     fun toRemote(local: Long): Long? = samples.minByOrNull { it.delay }?.let { local - it.offset }
+    fun uncertainty(): Long? = samples.minOfOrNull { it.delay / 2 }
 }
 
 internal fun timedPcmLength(data: ByteArray, offset: Int): Int? {

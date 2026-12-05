@@ -7,12 +7,15 @@ internal enum class AudioEncoding(val bitrate: Int) { Pcm(0), Opus192(192_000), 
 internal class OpusPlayout(
     private val profile: PlaybackProfile,
     private val samples: (AudioBlock) -> Unit,
+    firstSequence: Int = 0,
+    private val sequenceEnd: Int? = null,
+    private val onDecode: ((Long, Int, Boolean) -> Unit)? = null,
 ) : Closeable {
     private data class Packet(val data: ByteArray, val capture: Long)
     private val step = profile.opusFrames / AUDIO_FRAMES
     private val capacity = profile.maximumMs * 48 / profile.opusFrames + 8
     private val queued = mutableMapOf<Int, Packet>()
-    private var next = 0
+    private var next = firstSequence
     private var decoder = NativeQuic.openOpus()
     private val loss = ByteArray(0)
 
@@ -33,16 +36,19 @@ internal class OpusPlayout(
     fun advance(now: Long) {
         repeat(32) {
             val sequence = next
+            if (sequence == sequenceEnd) return
             val packet = queued.remove(sequence)
             if (packet == null) {
                 val future = queued.minByOrNull { it.key - sequence } ?: return
                 val missingCapture = future.value.capture - (future.key - sequence) * 2_500_000L
                 if (now < missingCapture + (profile.targetMs - profile.outputReserveMs - 2).coerceAtLeast(0) * 1_000_000L) return
-                NativeQuic.decodeOpus(decoder, loss, profile.opusFrames)
+                conceal()
             } else {
                 val deadline = packet.capture + (profile.maximumMs - profile.outputReserveMs) * 1_000_000L
                 if (now < deadline) {
+                    val started = if (onDecode != null) System.nanoTime() else 0L
                     val decoded = NativeQuic.decodeOpus(decoder, packet.data.copyOfRange(32, packet.data.size), profile.opusFrames)
+                    onDecode?.invoke(System.nanoTime() - started, 0, decoded != null)
                     if (decoded != null) {
                         repeat(step) { i ->
                             val start = i * AUDIO_FRAMES * 2
@@ -50,14 +56,19 @@ internal class OpusPlayout(
                             samples(AudioBlock(sequence + i, stereo, deadline + i * 2_500_000L))
                         }
                     } else {
-                        NativeQuic.decodeOpus(decoder, loss, profile.opusFrames)
+                        conceal()
                     }
                 } else {
-                    NativeQuic.decodeOpus(decoder, loss, profile.opusFrames)
+                    conceal()
                 }
             }
             next += step
         }
+    }
+
+    private fun conceal() {
+        NativeQuic.decodeOpus(decoder, loss, profile.opusFrames)
+        onDecode?.invoke(0, profile.opusFrames, false)
     }
 
     override fun close() {
