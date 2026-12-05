@@ -42,37 +42,45 @@ internal class OpusPlayout(
                 val future = queued.minByOrNull { it.key - sequence } ?: return
                 val missingCapture = future.value.capture - (future.key - sequence) * 2_500_000L
                 if (now < missingCapture + (profile.targetMs - profile.outputReserveMs - 2).coerceAtLeast(0) * 1_000_000L) return
-                conceal()
+                conceal(sequence, deadline(missingCapture), now)
             } else {
-                val deadline = packet.capture + (profile.maximumMs - profile.outputReserveMs) * 1_000_000L
+                val deadline = deadline(packet.capture)
                 if (now < deadline) {
                     val started = if (onDecode != null) System.nanoTime() else 0L
                     val decoded = NativeQuic.decodeOpus(decoder, packet.data.copyOfRange(32, packet.data.size), profile.opusFrames)
                     onDecode?.invoke(System.nanoTime() - started, 0, decoded != null)
                     if (decoded != null) {
-                        repeat(step) { i ->
-                            val start = i * AUDIO_FRAMES * 2
-                            val stereo = decoded.copyOfRange(start, start + AUDIO_FRAMES * 2)
-                            samples(AudioBlock(sequence + i, stereo, deadline + i * 2_500_000L))
-                        }
+                        emit(decoded, sequence, deadline)
                     } else {
-                        conceal()
+                        conceal(sequence, deadline, now)
                     }
                 } else {
-                    conceal()
+                    conceal(sequence, deadline, now)
                 }
             }
             next += step
         }
     }
 
-    private fun conceal() {
-        NativeQuic.decodeOpus(decoder, loss, profile.opusFrames)
+    private fun deadline(capture: Long) = capture + (profile.maximumMs - profile.outputReserveMs) * 1_000_000L
+
+    private fun emit(decoded: FloatArray, sequence: Int, deadline: Long) {
+        repeat(step) { i ->
+            val start = i * AUDIO_FRAMES * 2
+            val stereo = decoded.copyOfRange(start, start + AUDIO_FRAMES * 2)
+            samples(AudioBlock(sequence + i, stereo, deadline + i * 2_500_000L))
+        }
+    }
+
+    private fun conceal(sequence: Int, deadline: Long, now: Long) {
+        val decoded = NativeQuic.decodeOpus(decoder, loss, profile.opusFrames)
         onDecode?.invoke(0, profile.opusFrames, false)
+        if (now < deadline && decoded != null) emit(decoded, sequence, deadline)
     }
 
     override fun close() {
-        NativeQuic.freeOpus(decoder)
+        if (decoder != 0L) NativeQuic.freeOpus(decoder)
+        decoder = 0L
         queued.clear()
     }
 }

@@ -31,7 +31,7 @@
     <string name="auto_reconnect">Automatically reconnect</string>
     <string name="remote_volume">Let the paired PC adjust media volume</string>
     <string name="playback_stats">Buffer %1$d ms · underruns %2$d · rendered blocks %3$d</string>
-    <string name="apply_next_connection">Route and audio settings apply on the next connection.</string>
+    <string name="apply_next_connection">Audio settings apply on the next connection.</string>
     <string name="save">Save</string>
     <string name="reliable">Reliable</string>
     <string name="datagram">Datagram</string>

@@ -31,7 +31,7 @@
     <string name="auto_reconnect">自动重连</string>
     <string name="remote_volume">允许已配对电脑调节媒体音量</string>
     <string name="playback_stats">缓冲 %1$d 毫秒 · 欠载 %2$d 次 · 已输出 %3$d 块</string>
-    <string name="apply_next_connection">路由和音频设置在下次连接时生效。</string>
+    <string name="apply_next_connection">音频设置在下次连接时生效。</string>
     <string name="save">保存</string>
     <string name="reliable">可靠</string>
     <string name="datagram">数据报</string>

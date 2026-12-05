@@ -227,6 +227,8 @@ internal class ReceiverSession(
                 } else {
                     throw IOException("Unexpected QUIC stream")
                 }
+                // quiche can release a stream immediately after returning FIN or RESET.
+                if (flags != 0) break
             }
         }
         for (i in 0 until 128) {
