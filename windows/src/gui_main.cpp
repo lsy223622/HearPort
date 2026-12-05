@@ -833,11 +833,10 @@ class Application {
       const std::wstring pairing_hint =
           !running_ ? Tr(L"Start the sender to enable pairing.",
                          L"启动发送服务后可以开始配对。")
-                    : connected_ ? Tr(L"An iPad is connected.",
-                                      L"当前有 iPad 已连接。")
-                    : paired_ ? Tr(L"The paired iPad can reconnect.", L"已配对的 iPad 可以重新连接。")
-                                 : Tr(L"Choose Pair new iPad to show a code.",
-                                      L"点击“配对新 iPad”显示配对码。");
+                    : connected_ ? Tr(L"A device is connected.", L"当前有设备已连接。")
+                    : paired_ ? Tr(L"Paired devices can reconnect.", L"已配对的设备可以重新连接。")
+                                 : Tr(L"Choose Pair device to show a code.",
+                                      L"点击“配对设备”显示配对码。");
       main_window_->SetPairing(pairing_hint);
     }
   }
