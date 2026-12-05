@@ -73,6 +73,9 @@ internal fun CalibrationResultsDialog(result: CalibrationResult, dismiss: () -> 
                         }
                         if (recommendation.canApply) {
                             TextButton(onClick = { apply(parameters) }) { Text(stringResource(R.string.calibration_apply)) }
+                        } else {
+                            Text(stringResource(R.string.calibration_no_result),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
