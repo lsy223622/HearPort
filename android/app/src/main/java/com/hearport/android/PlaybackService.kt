@@ -286,7 +286,9 @@ class PlaybackService : MediaSessionService() {
         val saved = credential
         val requested = prefs.profile(path)
         val reserve = outputReserveMs()
-        val minimumTarget = reserve + 5
+        // A Windows PCM capture callback can queue four 2.5 ms datagrams together.
+        val minimumWindow = if (requested.mode == TransportMode.Datagram && requested.encoding == AudioEncoding.Pcm) 10 else 5
+        val minimumTarget = reserve + minimumWindow
         if (minimumTarget > requested.maximumMs) {
             nextAttempt[path] = android.os.SystemClock.elapsedRealtime() + RECOVERY_MS
             if (active == null) finish("The selected delay is too short for this audio output.")
