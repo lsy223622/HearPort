@@ -20,7 +20,13 @@ For an ARM64 phone APK, pass `-PhearportAbi=arm64-v8a`. The standard build inclu
 
 On the PC, start the current HearPort sender and open its pairing window. Choose the PC found on the local network, or enter the sender's address and port. Enter the six-digit code. Selecting **Remember this PC** enables future HMAC authentication with the saved pairing. On Windows versions with **Pair device**, each remembered receiver keeps its own pairing. **Allow simultaneous playback** is available in Windows Settings.
 
-Use **Settings** to select **Automatic**, **Network only**, or **USB only**, and choose the latency and codec for each route. Automatic mode uses an authenticated USB route in preference to the network route for the same PC. Selecting **Disconnect** ends the session and cancels automatic reconnection. Audio continues through a Media3 media playback foreground service while the device is locked. The app requests audio focus and stops when the user ends the media session. Playback starts from the visible app.
+Use **Settings** to select **Automatic**, **Network only**, or **USB only**, and choose the latency and codec for each route. Automatic mode uses an authenticated USB route in preference to the network route for the same PC. Selecting **Disconnect** ends the session and pauses automatic reconnection. Audio continues through a Media3 media playback foreground service while the device is locked. The app requests audio focus and stops when the user ends the media session.
+
+The last paired PC can reconnect when the app opens or the local network returns. Press and hold the app icon for route-specific connection shortcuts, Disconnect, and Connection details. Automation apps can open `hearport://connect`, `hearport://connect?route=network`, `hearport://connect?route=usb`, `hearport://disconnect`, `hearport://status`, or `hearport://mark`. You can also launch the `com.hearport.android.READ_STATUS` and `com.hearport.android.RECORD_TRIGGER` activity actions for a JSON response in the `result` extra. Android applies its normal foreground and lock-screen rules. A compatible media button can resume the last paired PC through Media3.
+
+Tap the active connection to see its route, negotiated format, latency budget, and recent link timing. Hold a network computer or open its detail page to start network calibration. The result explains measured gaps and offers to apply validated parameters to the network profile. Android evaluates probe timing using its own playout model, so recommendations can differ from iPad measurements.
+
+**Settings → Diagnostics** can save, share, or clear local logs. Logs retain connection events and counters and exclude audio and authentication material. The Windows Diagnostics page can also request timed playback diagnostics, network tests, or music comparisons. The receiver uploads reports to the authenticated sender and keeps unacknowledged reports for retry.
 
 ## Android Open Accessory on Windows
 

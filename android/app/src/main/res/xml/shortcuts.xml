@@ -1,0 +1,22 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="play" android:shortcutShortLabel="@string/shortcut_play">
+        <intent android:action="android.intent.action.VIEW" android:data="hearport://connect"
+            android:targetPackage="com.hearport.android" android:targetClass="com.hearport.android.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="network" android:shortcutShortLabel="@string/shortcut_network">
+        <intent android:action="android.intent.action.VIEW" android:data="hearport://connect?route=network"
+            android:targetPackage="com.hearport.android" android:targetClass="com.hearport.android.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="usb" android:shortcutShortLabel="@string/shortcut_usb">
+        <intent android:action="android.intent.action.VIEW" android:data="hearport://connect?route=usb"
+            android:targetPackage="com.hearport.android" android:targetClass="com.hearport.android.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="disconnect" android:shortcutShortLabel="@string/shortcut_disconnect">
+        <intent android:action="android.intent.action.VIEW" android:data="hearport://disconnect"
+            android:targetPackage="com.hearport.android" android:targetClass="com.hearport.android.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="status" android:shortcutShortLabel="@string/shortcut_status">
+        <intent android:action="android.intent.action.VIEW" android:data="hearport://status"
+            android:targetPackage="com.hearport.android" android:targetClass="com.hearport.android.MainActivity" />
+    </shortcut>
+</shortcuts>

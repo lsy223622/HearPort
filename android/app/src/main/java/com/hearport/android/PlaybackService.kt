@@ -15,8 +15,12 @@ import android.media.AudioManager
 import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaButtonReceiver
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,7 +40,16 @@ internal data class PlaybackStatus(
     val path: Path? = null,
     val error: String? = null,
     val metrics: SessionMetrics = SessionMetrics(0, 0, 0, 0),
-)
+    val route: RouteMode? = null,
+    val profile: PlaybackProfile? = null,
+    val address: String? = null,
+    val link: LinkStatus? = null,
+    val diagnostic: ReceiverDiagnosticState? = null,
+    val calibration: CalibrationProgress? = null,
+    val calibrationPending: Boolean = false,
+) {
+    val active get() = phase != PlaybackPhase.Idle && phase != PlaybackPhase.Failed
+}
 
 internal class Preferences(context: Context) {
     private val values = context.getSharedPreferences("playback", Context.MODE_PRIVATE)
@@ -49,15 +62,27 @@ internal class Preferences(context: Context) {
     var allowVolume: Boolean
         get() = values.getBoolean("volume", false)
         set(value) { values.edit().putBoolean("volume", value).apply() }
+    var keepScreenAwake: Boolean
+        get() = values.getBoolean("keepScreenAwake", false)
+        set(value) { values.edit().putBoolean("keepScreenAwake", value).apply() }
+    var lastComputerId: String?
+        get() = values.getString("lastComputerId", null)
+        set(value) { values.edit().putString("lastComputerId", value).apply() }
+
+    fun lastComputer(store: CredentialStore): Computer? {
+        val computers = store.computers()
+        val lastId = lastComputerId
+        return if (lastId == null) computers.singleOrNull() else computers.firstOrNull { it.identity == lastId }
+    }
 
     fun profile(path: Path): PlaybackProfile {
         val tag = path.name
-        val target = values.getInt("$tag.target", if (path == Path.Usb) 25 else 35).coerceIn(15, 250)
-        val maximum = values.getInt("$tag.maximum", 100).coerceIn(target, 500)
+        val target = values.getInt("$tag.target", 50).coerceIn(10, 2000)
+        val maximum = values.getInt("$tag.maximum", 100).coerceIn(maxOf(20, target), 2000)
         val mode = enumValues<TransportMode>().firstOrNull { it.name == values.getString("$tag.mode", null) }
-            ?: TransportMode.Datagram
+            ?: if (path == Path.Usb) TransportMode.Reliable else TransportMode.Datagram
         val encoding = AudioEncoding.entries.firstOrNull { it.name == values.getString("$tag.encoding", null) }
-            ?: AudioEncoding.Pcm
+            ?: if (path == Path.Usb) AudioEncoding.Pcm else AudioEncoding.Opus256
         val frames = values.getInt("$tag.opusFrames", 240).takeIf { it in listOf(120, 240, 480) } ?: 240
         return PlaybackProfile(mode, target, maximum, encoding, frames)
     }
@@ -83,6 +108,8 @@ class PlaybackService : MediaSessionService() {
     private lateinit var player: HearPortPlayer
     private lateinit var focus: AudioFocusRequest
     private lateinit var wakeLock: PowerManager.WakeLock
+    private lateinit var localDiagnostics: HearPortDiagnostics
+    private lateinit var receiverDiagnostics: ReceiverDiagnostics
     private var discovery: Discovery? = null
     private var loop: Job? = null
     private var endJob: Job? = null
@@ -99,6 +126,12 @@ class PlaybackService : MediaSessionService() {
     private var startedAtLeastOnce = false
     private var mediaPhase: PlaybackPhase? = null
     private var notifiedPath: Path? = null
+    private var diagnosticState: ReceiverDiagnosticState? = null
+    private var calibrationProgress: CalibrationProgress? = null
+    private var calibrationRequest: CalibrationRequest? = null
+    private var calibrationRequestedAt: Long? = null
+    private var routeBeforeCalibration: RouteMode? = null
+    private var lastMetricsAt = 0L
 
     @Volatile private var render: Render? = null
 
@@ -115,6 +148,8 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         prefs = Preferences(this)
         credentials = CredentialStore(this)
+        localDiagnostics = HearPortDiagnostics.get(this)
+        receiverDiagnostics = ReceiverDiagnostics(File(filesDir, "diagnostic-reports"))
         accessories = Accessories(this)
         audio = getSystemService(AudioManager::class.java)
         notificationManager = getSystemService(NotificationManager::class.java)
@@ -122,15 +157,26 @@ class PlaybackService : MediaSessionService() {
             getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW))
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:playback").apply { setReferenceCounted(false) }
-        player = HearPortPlayer { scope.launch { finish() } }
+        player = HearPortPlayer(
+            resumePlayback = { scope.launch { resumeLast() } },
+            stopPlayback = { scope.launch { if (diagnosticState == null && calibrationRequest == null) stopManually() } })
         media = MediaSession.Builder(this, player).setSessionActivity(openActivity())
             .setCallback(object : MediaSession.Callback {
                 override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
                     return if (controller.isTrusted || controller.packageName == packageName)
                         super.onConnect(session, controller) else MediaSession.ConnectionResult.reject()
                 }
+
+                override fun onPlaybackResumption(session: MediaSession, controller: MediaSession.ControllerInfo):
+                    ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                    val pc = prefs.lastComputer(credentials)
+                        ?: return Futures.immediateFailedFuture(IllegalStateException("No paired PC"))
+                    return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(
+                        listOf(HearPortPlayer.liveItem(getString(R.string.pc_audio), pc.name)), 0, 0))
+                }
             }).build()
         addSession(media)
+        updateMedia(PlaybackPhase.Idle)
         focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
@@ -153,7 +199,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
-        media.takeIf { configured != null }
+        media.takeIf { controllerInfo.isTrusted || controllerInfo.packageName == packageName }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         if (active == null && !startedAtLeastOnce) finish()
@@ -166,7 +212,23 @@ class PlaybackService : MediaSessionService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             START -> begin(intent)
-            STOP -> finish()
+            STOP -> stopManually()
+            Intent.ACTION_MEDIA_BUTTON -> super.onStartCommand(intent, flags, startId)
+            CALIBRATE -> {
+                val request = calibrationFrom(intent) ?: return START_NOT_STICKY
+                val running = active
+                if (running != null && diagnosticState == null && calibrationRequest == null && credential != null) {
+                    calibrationRequest = request
+                    requestCalibration(running)
+                }
+            }
+            CHANGE_ROUTE -> {
+                val current = configured
+                if (current != null && current.route != prefs.route) {
+                    begin(playIntent(this, selected?.copy(identity = credential?.id ?: selected?.identity),
+                        current.pin, current.remember, prefs.route))
+                }
+            }
             UNPAIR -> {
                 val id = intent.getStringExtra(ID)
                 if (id != null && id == credential?.id) finish(reason = UNPAIR_REASON)
@@ -183,8 +245,15 @@ class PlaybackService : MediaSessionService() {
         return START_NOT_STICKY
     }
 
+    private fun resumeLast() {
+        if (configured != null || endJob?.isActive == true) return
+        val pc = prefs.lastComputer(credentials) ?: return
+        begin(playIntent(this, pc, null, true, null))
+    }
+
     private fun begin(intent: Intent) {
-        val route = prefs.route
+        val route = RouteMode.entries.find { it.name == intent.getStringExtra(ROUTE) } ?: prefs.route
+        if (intent.getBooleanExtra(REUSE, false) && configured != null) return
         val host = intent.getStringExtra(HOST)
         val id = intent.getStringExtra(ID)
         val pc = if (host != null || id != null) Computer(intent.getStringExtra(NAME) ?: getString(R.string.pc_audio),
@@ -200,6 +269,14 @@ class PlaybackService : MediaSessionService() {
             finish("Enter the PIN shown on the PC.")
             return
         }
+        automaticResumePaused = false
+        calibrationRequest = calibrationFrom(intent)
+        calibrationRequestedAt = null
+        routeBeforeCalibration = if (calibrationRequest == null) null else prefs.route
+        diagnosticState = null
+        calibrationProgress = null
+        if (calibrationRequest != null) calibrationResult.value = null
+        localDiagnostics.record(DiagnosticEvent.SessionRequested)
 
         val previous = attempts.values.toList()
         configured = null
@@ -245,7 +322,16 @@ class PlaybackService : MediaSessionService() {
         loop = scope.launch {
             while (configured != null) {
                 considerRoutes()
-                if (active != null) status.value = status.value.copy(metrics = render?.output.metrics())
+                val connection = active
+                if (connection != null) {
+                    val now = System.nanoTime()
+                    val metrics = render?.output.metrics()
+                    status.value = status.value.copy(metrics = metrics, link = connection.timing.status(now))
+                    if (now - lastMetricsAt >= 1_000_000_000L) {
+                        lastMetricsAt = now
+                        localDiagnostics.record(DiagnosticEvent.PlaybackMetrics, connection.path, metrics)
+                    }
+                }
                 delay(250)
             }
         }
@@ -254,11 +340,18 @@ class PlaybackService : MediaSessionService() {
     private fun considerRoutes() {
         val settings = configured ?: return
         val now = android.os.SystemClock.elapsedRealtime()
+        if (calibrationRequestedAt?.let { now - it >= RECOVERY_MS } == true && diagnosticState == null) {
+            calibrationRequest = null
+            calibrationRequestedAt = null
+            finish(getString(R.string.calibration_unavailable))
+            return
+        }
         if (active == null && now >= reconnectUntil) {
             finish(status.value.error ?: "The PC could not be reached before the connection timed out.")
             return
         }
-        val accessory = if (settings.route == RouteMode.Network) null else accessories.current()
+        val accessory = if (settings.route == RouteMode.Network || diagnosticState != null || calibrationRequest != null)
+            null else accessories.current()
         val usbUsable = accessory != null && accessories.authorized(accessory)
         if (accessory != null && !usbUsable && !requestedUsb && active == null) {
             requestedUsb = true
@@ -286,8 +379,8 @@ class PlaybackService : MediaSessionService() {
         val saved = credential
         val requested = prefs.profile(path)
         val reserve = outputReserveMs()
-        // A Windows PCM capture callback can queue four 2.5 ms datagrams together.
-        val minimumWindow = if (requested.mode == TransportMode.Datagram && requested.encoding == AudioEncoding.Pcm) 10 else 5
+        // Keep the sender window large enough for one 10 ms Windows capture batch.
+        val minimumWindow = if (requested.mode == TransportMode.Datagram) 10 else 5
         val minimumTarget = reserve + minimumWindow
         if (minimumTarget > requested.maximumMs) {
             nextAttempt[path] = android.os.SystemClock.elapsedRealtime() + RECOVERY_MS
@@ -295,6 +388,7 @@ class PlaybackService : MediaSessionService() {
             return
         }
         val profile = requested.copy(targetMs = maxOf(requested.targetMs, minimumTarget), outputReserveMs = reserve)
+        localDiagnostics.record(DiagnosticEvent.RouteAttempted, path)
         lateinit var attempt: Attempt
         val session = ReceiverSession(
             path, computer, saved, settings.pin, settings.remember, profile,
@@ -311,8 +405,23 @@ class PlaybackService : MediaSessionService() {
             },
             onReady = { scope.launch { ready(attempt) } },
             onAudio = { block -> render?.takeIf { it.attempt === attempt }?.output?.push(block) },
-            metrics = { render?.takeIf { it.attempt === attempt }?.output.metrics() })
-        attempt = Attempt(path, profile, session)
+            metrics = { render?.takeIf { it.attempt === attempt }?.output.metrics() },
+            diagnostics = receiverDiagnostics,
+            onDiagnosticState = { state -> scope.launch { updateDiagnostic(attempt, state) } },
+            onCalibrationProgress = { progress -> scope.launch {
+                if (active === attempt) {
+                    calibrationProgress = progress
+                    status.value = status.value.copy(calibration = progress)
+                }
+            } },
+            onCalibrationResult = { result -> scope.launch {
+                if (attempts[path] === attempt) {
+                    runCatching { SavedCalibration(this@PlaybackService).save(result) }
+                    calibrationResult.value = result
+                }
+            } },
+            onRoundTrip = { rtt -> scope.launch { attempt.timing.record(System.nanoTime(), rtt) } })
+        attempt = Attempt(path, profile, computer, session)
         attempts[path] = attempt
         attempt.job = scope.launch {
             val failure = withContext(Dispatchers.IO) {
@@ -331,16 +440,52 @@ class PlaybackService : MediaSessionService() {
         }
         val prior = active
         active = attempt
+        if (prior !== attempt) localDiagnostics.record(DiagnosticEvent.RouteSelected, attempt.path)
+        credential?.id?.let { prefs.lastComputerId = it }
         startedAtLeastOnce = true
         if (prior != null && prior !== attempt) prior.session.stop(HANDOVER)
         if (!transientLoss) replaceOutput(attempt, reset = prior === attempt)
         publish(if (transientLoss) PlaybackPhase.Interrupted else PlaybackPhase.Playing)
+        if (calibrationRequest != null && calibrationRequestedAt == null && diagnosticState == null) requestCalibration(attempt)
+    }
+
+    private fun requestCalibration(attempt: Attempt) {
+        val request = calibrationRequest ?: return
+        if (!attempt.session.requestCalibration(request.goal, request.seconds, request.maximum)) {
+            calibrationRequest = null
+            status.value = status.value.copy(error = getString(R.string.calibration_unavailable), calibrationPending = false)
+            return
+        }
+        calibrationResult.value = null
+        routeBeforeCalibration = routeBeforeCalibration ?: configured?.route
+        configured = configured?.copy(route = RouteMode.Network)
+        if (discovery == null) discovery = Discovery(this).apply { start() }
+        calibrationRequestedAt = android.os.SystemClock.elapsedRealtime()
+        status.value = status.value.copy(calibrationPending = true)
+    }
+
+    private fun updateDiagnostic(attempt: Attempt, state: ReceiverDiagnosticState) {
+        if (configured == null || attempts[attempt.path] !== attempt) return
+        val prior = active
+        if (prior != null && prior !== attempt) prior.session.stop(HANDOVER)
+        if (diagnosticState == null) localDiagnostics.record(DiagnosticEvent.TestStarted, attempt.path)
+        active = attempt
+        diagnosticState = state
+        if (state.kind == ReceiverDiagnosticKind.Calibration) {
+            calibrationRequest = null
+            calibrationRequestedAt = null
+        }
+        startedAtLeastOnce = true
+        if (state.kind == ReceiverDiagnosticKind.Network || state.kind == ReceiverDiagnosticKind.Calibration ||
+            state.phase != ReceiverDiagnosticPhase.Running) replaceOutput(null)
+        publish(PlaybackPhase.Playing)
     }
 
     private fun ended(attempt: Attempt, failure: Throwable?) {
         if (attempts[attempt.path] !== attempt) return
         attempts.remove(attempt.path)
         if (configured == null) return
+        localDiagnostics.record(if (failure == null) DiagnosticEvent.RouteEnded else DiagnosticEvent.RouteFailed, attempt.path)
         val wasActive = active === attempt
         nextAttempt[attempt.path] = android.os.SystemClock.elapsedRealtime() + RETRY_MS
         if (wasActive) {
@@ -354,15 +499,37 @@ class PlaybackService : MediaSessionService() {
             return
         }
         if (active != null) return
+        var resumeAfterCalibration = false
+        if (wasActive && diagnosticState != null) {
+            val finalDiagnostic = diagnosticState?.takeIf { it.phase == ReceiverDiagnosticPhase.Complete }
+            localDiagnostics.record(DiagnosticEvent.TestFinished, attempt.path)
+            diagnosticState = null
+            calibrationProgress = null
+            val resume = routeBeforeCalibration.also { routeBeforeCalibration = null }
+            if (resume == null || finalDiagnostic == null) {
+                finish(failure?.takeUnless { it is SenderStopped }?.message)
+                if (finalDiagnostic != null) status.value = status.value.copy(diagnostic = finalDiagnostic)
+                return
+            }
+            configured = configured?.copy(route = resume)
+            resumeAfterCalibration = true
+        }
         val eligible = credential != null && prefs.reconnect
-        if (failure is SenderStopped && failure.reason != HANDOVER) { finish(); return }
+        val preparingCalibration = calibrationRequestedAt != null
+        if (failure is SenderStopped && failure.reason != HANDOVER && !preparingCalibration &&
+            !resumeAfterCalibration) { finish(); return }
         if (failure is PeerMismatch && attempt.path == Path.Usb && configured?.route == RouteMode.Automatic && selected?.host?.isNotBlank() == true) {
             publish(PlaybackPhase.Reconnecting, error = failure.message)
             return
         }
         if (failure is LinkageError && attempts.isEmpty()) { finish("Could not load the HearPort native library."); return }
-        if (failure is TrustRejected && attempts.isEmpty()) { finish(failure.message); return }
-        if (!eligible && (startedAtLeastOnce || attempt.path == Path.Network || configured?.route == RouteMode.Usb)) {
+        if (failure is TrustRejected && attempts.isEmpty()) {
+            automaticResumePaused = true
+            finish(failure.message)
+            return
+        }
+        if (!eligible && !preparingCalibration && !resumeAfterCalibration &&
+            (startedAtLeastOnce || attempt.path == Path.Network || configured?.route == RouteMode.Usb)) {
             finish(failure?.message)
             return
         }
@@ -375,8 +542,9 @@ class PlaybackService : MediaSessionService() {
         render = null
         previous?.output?.close()
         if (attempt != null) {
-            val reserve = attempt.profile.outputReserveMs
-            val output = PcmOutput(attempt.profile.targetMs - reserve, attempt.profile.maximumMs - reserve) { failure ->
+            val profile = diagnosticState?.musicProfile ?: attempt.profile
+            val reserve = profile.outputReserveMs
+            val output = PcmOutput(profile.targetMs - reserve, profile.maximumMs - reserve) { failure ->
                 scope.launch { if (active === attempt) finish(failure.message) }
             }
             render = Render(attempt, output)
@@ -395,9 +563,20 @@ class PlaybackService : MediaSessionService() {
         }.getOrNull()
     }
 
+    private fun stopManually() {
+        automaticResumePaused = true
+        finish()
+    }
+
     private fun finish(error: String? = null, reason: Int = USER_STOP) {
         if (configured == null && endJob?.isActive == true) return
         configured = null
+        calibrationRequest = null
+        calibrationRequestedAt = null
+        routeBeforeCalibration = null
+        diagnosticState = null
+        calibrationProgress = null
+        localDiagnostics.record(DiagnosticEvent.SessionStopped)
         loop?.cancel()
         endJob?.cancel()
         active = null
@@ -422,7 +601,14 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun publish(phase: PlaybackPhase, path: Path? = active?.path, error: String? = null) {
-        status.value = PlaybackStatus(phase, selected?.name ?: getString(R.string.pc_audio), path, error, render?.output.metrics())
+        val connection = active
+        status.value = PlaybackStatus(phase, selected?.name ?: getString(R.string.pc_audio), path, error,
+            render?.output.metrics(), configured?.route, diagnosticState?.musicProfile ?: connection?.profile,
+            connection?.computer?.takeIf { path == Path.Network }?.let {
+                val address = if (':' in it.host) "[${it.host}]" else it.host
+                "$address:${it.port}"
+            },
+            connection?.timing?.status(System.nanoTime()), diagnosticState, calibrationProgress, calibrationRequest != null)
         if (mediaPhase != phase || notifiedPath != path) {
             updateMedia(phase)
             notifiedPath = path
@@ -470,15 +656,21 @@ class PlaybackService : MediaSessionService() {
     }
 
     private data class Settings(val route: RouteMode, val remember: Boolean, val pin: String?)
-    private class Attempt(val path: Path, val profile: PlaybackProfile, val session: ReceiverSession) {
+    private class Attempt(val path: Path, val profile: PlaybackProfile, val computer: Computer?, val session: ReceiverSession) {
         var job: Job? = null
+        val timing = LinkTiming()
     }
     private data class Render(val attempt: Attempt, val output: PcmOutput)
 
     internal companion object {
         val status = MutableStateFlow(PlaybackStatus())
+        val calibrationResult = MutableStateFlow<CalibrationResult?>(null)
+        var automaticResumePaused = false
+            private set
         private const val START = "com.hearport.android.PLAY"
         private const val STOP = "com.hearport.android.STOP"
+        private const val CHANGE_ROUTE = "com.hearport.android.CHANGE_ROUTE"
+        private const val CALIBRATE = "com.hearport.android.CALIBRATE"
         private const val UNPAIR = "com.hearport.android.UNPAIR"
         private const val HOST = "host"
         private const val NAME = "name"
@@ -486,6 +678,11 @@ class PlaybackService : MediaSessionService() {
         private const val ID = "id"
         private const val PIN = "pin"
         private const val REMEMBER = "remember"
+        private const val ROUTE = "route"
+        private const val REUSE = "reuse"
+        private const val GOAL = "calibrationGoal"
+        private const val SECONDS = "calibrationSeconds"
+        private const val MAXIMUM = "calibrationMaximum"
         private const val CHANNEL = "playback"
         private const val NOTIFICATION = 1
         private const val USER_STOP = 1
@@ -494,20 +691,54 @@ class PlaybackService : MediaSessionService() {
         private const val RECOVERY_MS = 25_000L
         private const val RETRY_MS = 2_000L
 
-        fun play(context: Context, computer: Computer?, pin: String?, remember: Boolean) {
-            val intent = Intent(context, PlaybackService::class.java).setAction(START)
+        private fun playIntent(context: Context, computer: Computer?, pin: String?, remember: Boolean,
+                               route: RouteMode?): Intent =
+            Intent(context, PlaybackService::class.java).setAction(START)
                 .putExtra(HOST, computer?.host).putExtra(NAME, computer?.name)
                 .putExtra(PORT, computer?.port ?: DEFAULT_PORT).putExtra(ID, computer?.identity)
                 .putExtra(PIN, pin).putExtra(REMEMBER, remember)
-            ContextCompat.startForegroundService(context, intent)
+                .putExtra(ROUTE, route?.name)
+
+        fun play(context: Context, computer: Computer?, pin: String?, remember: Boolean,
+                 route: RouteMode? = null, reuse: Boolean = false, calibration: CalibrationRequest? = null) {
+            val intent = playIntent(context, computer, pin, remember, route).putExtra(REUSE, reuse)
+            ContextCompat.startForegroundService(context, calibration?.let { intent.withCalibration(it) } ?: intent)
         }
 
         fun stop(context: Context) {
-            context.startService(Intent(context, PlaybackService::class.java).setAction(STOP))
+            automaticResumePaused = true
+            if (status.value.active) context.startService(Intent(context, PlaybackService::class.java).setAction(STOP))
+        }
+
+        fun changeRoute(context: Context) {
+            if (status.value.active && status.value.diagnostic == null && !status.value.calibrationPending) {
+                context.startService(Intent(context, PlaybackService::class.java).setAction(CHANGE_ROUTE))
+            }
+        }
+
+        fun calibrate(context: Context, request: CalibrationRequest) {
+            if (status.value.active) context.startService(
+                Intent(context, PlaybackService::class.java).setAction(CALIBRATE).withCalibration(request))
+        }
+
+        private fun Intent.withCalibration(request: CalibrationRequest) =
+            putExtra(GOAL, request.goal).putExtra(SECONDS, request.seconds).putExtra(MAXIMUM, request.maximum)
+
+        private fun calibrationFrom(intent: Intent): CalibrationRequest? {
+            val goal = intent.getIntExtra(GOAL, 0)
+            val seconds = intent.getIntExtra(SECONDS, 0)
+            val maximum = intent.getIntExtra(MAXIMUM, 0)
+            return CalibrationRequest(goal, seconds, maximum).takeIf { it.valid }
         }
 
         fun forget(context: Context, id: String) {
             context.startService(Intent(context, PlaybackService::class.java).setAction(UNPAIR).putExtra(ID, id))
         }
     }
+}
+
+@UnstableApi
+class HearPortMediaButtonReceiver : MediaButtonReceiver() {
+    override fun shouldStartForegroundService(context: Context, intent: Intent): Boolean =
+        Preferences(context).lastComputer(CredentialStore(context)) != null
 }
