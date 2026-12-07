@@ -26,9 +26,11 @@
   </p>
 
   <p>
+    <a href="#showcase">Showcase</a> ·
     <a href="#features">Features</a> ·
     <a href="#quick-start">Quick Start</a> ·
     <a href="#how-it-works">How It Works</a> ·
+    <a href="#latency-jitter-and-failover">Latency &amp; Failover</a> ·
     <a href="#local-development-verification">Building from Source</a> ·
     <a href="#documentation">Docs</a>
   </p>
@@ -39,6 +41,58 @@
 </div>
 
 HearPort turns your iPad into a low-latency wireless or wired audio output for your Windows 11 PC. Pair once, stream over your local network or a USB cable with automatic route switching, and keep everything offline with zero cloud accounts or telemetry.
+
+## Showcase
+
+<!-- DEMO_GIF_SLOT: Drop docs/screenshots/hearport-failover-demo.gif into the repo and uncomment the block below.
+<p align="center">
+  <img src="docs/screenshots/hearport-failover-demo.gif" alt="HearPort live Wi-Fi streaming, USB plug-in upgrade, and unplug fallback demo" width="840" />
+</p>
+-->
+
+> [!NOTE]
+> **Live Failover Demo Slot (`docs/screenshots/hearport-failover-demo.gif`):** Reserved for a ~30 s real-device clip demonstrating Wi-Fi Opus playback → USB-C plug-in automatic handover → USB unplug fallback back to Wi-Fi. Place the GIF at `docs/screenshots/hearport-failover-demo.gif` and uncomment the preview block directly above to enable it at the top of this README.
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/windows-overview.png" alt="HearPort Windows 11 WinUI 3 Overview connected via Wi-Fi Opus" width="100%" />
+      <br />
+      <sub><strong>Windows 11 Sender (Overview · Wi-Fi)</strong> — Active Opus 256 kbps / 5 ms session, process loopback capture, and live remote iPad volume slider</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/windows-usb.png" alt="HearPort Windows 11 WinUI 3 Overview connected via USB PCM" width="100%" />
+      <br />
+      <sub><strong>Windows 11 Sender (Overview · USB)</strong> — Wired <code>usbmux</code> path automatically upgrades to 48 kHz / 32-bit PCM at 2.5 ms packetization</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2">
+      <img src="docs/screenshots/windows-tray.png" alt="HearPort Windows 11 Acrylic Tray Flyout" width="352" />
+      <br />
+      <sub><strong>Windows 11 System Tray Flyout</strong> — Acrylic quick-control card with connection status, start/stop toggle, mute, and 5% scroll-wheel volume steps</sub>
+    </td>
+  </tr>
+</table>
+
+<!-- IPAD_SCREENSHOTS_SLOT: Capture on physical iPadOS hardware and uncomment once added to docs/screenshots/.
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/ipad-connected.png" alt="HearPort iPadOS Connected Home" width="100%" />
+      <br /><sub><strong>iPadOS Receiver (Connected)</strong></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/ipad-playback-settings.png" alt="HearPort iPadOS Playback Settings" width="100%" />
+      <br /><sub><strong>Network &amp; USB Audio Profiles</strong></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/ipad-calibration.png" alt="HearPort iPadOS Auto-Tuning Recommendations" width="100%" />
+      <br /><sub><strong>One-Tap Wi-Fi Auto-Tuning</strong></sub>
+    </td>
+  </tr>
+</table>
+-->
 
 ## Features
 
@@ -53,54 +107,98 @@ HearPort turns your iPad into a low-latency wireless or wired audio output for y
 
 | Platform | Minimum Requirements | Notes |
 | --- | --- | --- |
-| **Windows (Sender)** | Windows 11 (x64)<br>[Windows App Runtime 2.6.5 (x64)](https://aka.ms/windowsappsdk/2.6/2.6.5/windowsappruntimeinstall-x64.exe)+ | Distributed as a portable ZIP containing VC runtime and `msquic.dll` — keep all extracted files together. USB mode requires Apple's Windows device support. |
-| **iPad (Receiver)** | iPadOS 16.0+<br>*(iPadOS 17.2+ for audio App Shortcuts)* | Distributed as an unsigned `.ipa`. Sign and sideload it using an Apple-compatible signing tool (Xcode, AltStore, SideStore, Sideloadly, etc.). |
+| **Windows (Sender)** | Windows 11 (x64)<br>[Windows App Runtime 2.6.5 (x64)](https://aka.ms/windowsappsdk/2.6/2.6.5/windowsappruntimeinstall-x64.exe)+ | Portable ZIP bundling VC++ runtime and `msquic.dll` — keep all extracted files in one folder. Unsigned `v0.1.0` binaries may trigger Windows SmartScreen (**More info → Run anyway** after verifying `SHA256SUMS.txt`). Optional USB mode requires **Apple Devices** or **iTunes** (`Apple Mobile Device Service`). |
+| **iPad (Receiver)** | iPadOS 16.0+<br>*(iPadOS 17.2+ for audio App Shortcuts)* | Distributed as an unsigned `.ipa`. Sideload using AltStore, SideStore, Sideloadly, or Xcode (free Apple IDs require 7-day re-signing; allow **Local Network** access and trust your developer profile on iPad). |
+
+> [!NOTE]
+> **`v0.1.0` Release vs. `main` Source Tree:** Public **`v0.1.0`** binaries (`windows-x64.zip` + `ipad-203-unsigned.ipa`, commit [`9927991a`](https://github.com/lsy223622/HearPort/tree/v0.1.0)) support Windows 11 + a single remembered iPad (`Pair new iPad` / `Unpair iPad`). Unreleased commits on **`main`** add multi-receiver management (`Pair device`, **Settings → Allow simultaneous playback**, **Clear all pairings**) and an experimental native [Android receiver](android/README.md) in source form. Always run matching PC & receiver builds from the same Release or CI commit.
 
 ## Quick Start
 
-1. **Get the apps**  
-   Download a matched pair (`HearPort-*-windows-x64.zip` and `HearPort-*-unsigned.ipa`) from [GitHub Releases](https://github.com/lsy223622/HearPort/releases), or pull `HearPort-windows-release` and `HearPort-unsigned-ipa` from the **same commit** in [GitHub Actions](https://github.com/lsy223622/HearPort/actions). Extract the Windows ZIP into a folder and keep all files together, then sign and install the IPA on your iPad.
+1. **Install prerequisites & verify the downloads**  
+   On Windows 11, install [Windows App Runtime 2.6.5 (x64)](https://aka.ms/windowsappsdk/2.6/2.6.5/windowsappruntimeinstall-x64.exe) or newer *(needed before `HearPort.exe` will start)*.  
+   Download a matched pair (`HearPort-*-windows-x64.zip` and `HearPort-*-unsigned.ipa`) from [GitHub Releases](https://github.com/lsy223622/HearPort/releases) (or `HearPort-windows-release` and `HearPort-unsigned-ipa` from the **same commit** in [GitHub Actions](https://github.com/lsy223622/HearPort/actions)), optionally verify checksums against `SHA256SUMS.txt`, extract **all files** from the Windows ZIP into one folder, and sign/install the `.ipa` onto your iPad via AltStore, SideStore, Sideloadly, or Xcode.
 
-2. **Launch & discover**  
-   Run `HearPort.exe` on Windows and open **HearPort** on your iPad. Your PC appears automatically via local DNS-SD (`_hearport._udp`). If auto-discovery is unavailable, enter the PC's hostname or IP address manually.
+2. **Launch & grant permissions**  
+   Run `HearPort.exe` on Windows (click **More info → Run anyway** if SmartScreen warns on an unsigned binary, and allow **UDP `52137`** on your local network if Windows Firewall prompts). Open **HearPort** on your iPad and grant **Local Network** permission. Your PC appears automatically via DNS-SD (`_hearport._udp`); if multicast discovery is unavailable, enter the PC's hostname or IP address shown in Windows **Overview → Connection** manually.
 
-3. **Pair once**  
-   On the Windows **Overview** tab, click **Pair device** to generate a temporary 6-digit PIN. On your iPad, tap **Pair and remember** and enter the PIN. Pairing works over either LAN or USB. Windows keeps each remembered receiver’s pairing separately. In **Settings**, enable **Allow simultaneous playback** to send audio to multiple receivers. With it off, USB takes priority and the first admitted network receiver keeps playback until it disconnects or USB takes over.
+3. **Pair once with a 6-digit PIN**  
+   - In **`v0.1.0`**: Click **Pair new iPad** on Windows **Overview** to display a 6-digit PIN, then tap your PC on iPad, pick **Pair and remember**, and enter the PIN.
+   - In **`main` source/Actions builds**: Click **Pair device** on Windows **Overview** and enter the PIN on each receiver you want to remember. In Windows **Settings**, leave **Allow simultaneous playback** off for single-device USB-priority handoff, or turn it on to stream to multiple paired receivers at once.
 
-4. **Start streaming (LAN or USB)**  
-   Tap your paired PC on iPad to connect. For USB audio, install Apple's Windows device support, connect a data cable, unlock your iPad, and tap **Trust** if prompted — **Automatic** mode prefers USB whenever it is ready and returns to LAN when disconnected.
+4. **Stream over Wi-Fi or plug in USB**  
+   Tap your paired PC on iPad to start playing. For wired USB streaming, install Apple's **Apple Devices** app or **iTunes** on Windows *(not needed for Wi-Fi)*, connect a data cable, unlock your iPad, and tap **Trust** if prompted. In **Automatic** mode, USB automatically preempts Wi-Fi and unplugging returns playback to your remembered LAN route.
 
 > [!TIP]
-> **Firewall & ports:** LAN discovery and audio use **UDP `52137`** by default — allow `HearPort.exe` through Windows Firewall on your local network profile if discovery or connection stalls. USB mode forwards encrypted QUIC packets through Apple's device service over loopback **TCP `52138`**, so it needs no inbound LAN TCP firewall rule. See the [Windows onboarding & firewall guide](https://github.com/lsy223622/HearPort/blob/main/windows/installer/README.md) for details.
+> **Firewall & Public Wi-Fi trap:** Windows marks new home/hotspot Wi-Fi connections as **Public** by default, which can block inbound mDNS (`_hearport._udp`) and **UDP `52137`** audio. Set trusted home networks to **Private** (or allow `HearPort.exe` on UDP `52137` in Windows Security). USB forwards encrypted QUIC packets through `Apple Mobile Device Service` over loopback **TCP `52138`**, requiring no LAN TCP firewall rule. See the [Windows onboarding & firewall guide](https://github.com/lsy223622/HearPort/blob/main/windows/installer/README.md) for details.
 
 ## Everyday Usage
 
 - **Windows Tray Controls**: Left-click the tray icon for connection status, sender controls, and a live iPad volume slider (scroll over the slider to step by 5%, or click the speaker icon to mute). Double-click to open **Overview**, or right-click for **Open HearPort** / **Exit**.
 - **Auto-Tuning Your Wi-Fi**: Long-press an available PC on the iPad home screen to start **Automatic test and recommendations** (unpaired PCs prompt for a PIN first). Pick **Low latency**, **Balanced**, or **Stability first**. HearPort pauses playback, benchmarks random traffic across Datagram and Reliable QUIC in ABBA order, verifies the winning profile, applies it to **Network audio** only, and reconnects automatically.
-- **Unpairing**: Long-press a PC on iPad to forget it, or click **Unpair iPad** on Windows **Overview**. Both delete the local credential and send a best-effort authenticated unpair notice if connected. Explicit authentication rejections stop automatic retries without deleting saved credentials; ordinary network timeouts keep them intact.
+- **Unpairing**: Long-press a PC on iPad to forget it, or click **Unpair iPad** on Windows **Overview** *(in `main` builds: **Settings → Clear all pairings**)*. Both delete local credentials and send a best-effort authenticated unpair notice if connected. Explicit authentication rejections pause automatic retries without deleting saved credentials; ordinary network timeouts preserve them.
 - **Keep Screen Awake**: Enabling **Keep screen awake** on iPad keeps the display on while HearPort is in the foreground; automated network tests also keep the screen awake while running.
 
 ## How It Works
 
-HearPort runs QUIC over both LAN and USB (`usbmux` loopback forwarding), pairing a local WASAPI capture/encoder pipeline on Windows with a lock-free jitter buffer, clock-drift resampler, and CoreAudio output chain on iPad:
+HearPort runs QUIC (`hearport/1` ALPN) identically across LAN UDP and a framed `usbmux` USB loopback tunnel, pairing Windows WASAPI Process Loopback capture with SPAKE2/SPKI cryptographic authentication, clock-skew estimation, adaptive playout scheduling, and lock-free CoreAudio rendering on iPad:
 
 ```mermaid
 flowchart LR
-  subgraph WIN["Windows 11 PC (Sender)"]
-    CAP["WASAPI Capture (Process Loopback / Endpoint)"] --> ENC["PCM Normalizer / Opus Encoder"]
-    ENC --> QUIC_TX["MsQuic Server (UDP 52137)"]
-    QUIC_TX <--> USB_TX["USB Tunnel (usbmuxd)"]
+  subgraph WIN["Windows 11 PC — Sender (HearPort.exe)"]
+    CAP["WASAPI Capture<br/>Process Loopback / Default Output"]
+    ENC["PCM Normalizer / libopus 1.6.1<br/>32B Timed Record + Deadline Gate"]
+    SEC_W["RFC 9382 SPAKE2 P-256 + SPKI Pin<br/>DPAPI Credential Manager"]
+    QUIC_TX["MsQuic Server<br/>UDP 52137 (LAN) + 127.0.0.1 (USB)"]
+    USB_TX["USB Tunnel (usbmuxd TCP 27015)<br/>8B HPUQ Frame + Identity Check"]
+    CAP --> ENC --> QUIC_TX
+    SEC_W -. "Control Stream Auth" .-> QUIC_TX
+    QUIC_TX <--> USB_TX
   end
 
-  QUIC_TX <-- "QUIC Datagrams & Control (LAN)" --> QUIC_RX
-  USB_TX <-- "HPUQ Encrypted QUIC over USB" --> USB_RX
+  QUIC_TX <-- "LAN QUIC Datagrams / Reliable Stream + Control" --> QUIC_RX
+  USB_TX <-- "HPUQ Encrypted QUIC over USB Data Cable" --> USB_RX
 
-  subgraph IPAD["iPadOS (Receiver)"]
-    USB_RX["USB Loopback Tunnel (TCP 52138)"] <--> QUIC_RX["Network.framework QUIC"]
-    QUIC_RX --> JB["Jitter Buffer & Drift Controller"]
-    JB --> OUT["CoreAudio Output"]
+  subgraph IPAD["iPadOS — Receiver (HearPort.app)"]
+    USB_RX["USBPacketTunnel<br/>127.0.0.1:52138 Loopback"]
+    ROUTE["ReceiverConnectionCoordinator<br/>USB Preemption / NWPathMonitor Fallback"]
+    QUIC_RX["Network.framework QUIC<br/>Keychain SPKI Pinned TLS"]
+    CLK["ClockMapping + PlayoutController<br/>Bounded Drift + Adaptive p98 Target"]
+    DSP["JitterBuffer + Opus Decode / MusicConcealment<br/>+ WOLA Time-Stretch (+/-5%)"]
+    RING["Lock-Free C11 AudioRing (100 ms)<br/>+ DriftController (+/-1000 ppm Resampler)"]
+    OUT["CoreAudio AVAudioSourceNode<br/>5 ms IO Buffer"]
+    USB_RX <--> QUIC_RX
+    ROUTE -. "Automatic Mode State Machine" .-> USB_RX
+    ROUTE -. "1s..10s Backoff + 20s BG Recovery" .-> QUIC_RX
+    QUIC_RX --> CLK --> DSP --> RING --> OUT
   end
 ```
+
+<a id="latency-jitter-and-failover"></a>
+## Latency, Jitter & USB/Wi-Fi Failover Mechanics
+
+### 1. Delay Budgets, Clock Tracking & Jitter Absorption
+
+- **Independent Route Delay Budgets**: **Network audio** and **USB audio** maintain separate latency budgets (`10–2000 ms`, starting at **50 ms normal target / 100 ms maximum total delay**, editable per route and applied on next connection). Total delay accounts for packet collection (`2.5` / `5` / `10 ms`), `libopus 1.6.1` lookahead, encoding/decoding, network transit, playout buffering, and the CoreAudio output reserve (`preferredIOBufferDuration = 5 ms`).
+- **Clock Skew & Uncertainty Bounds (`ClockMapping`)**: Control-plane probes filter round-trip outliers (`<= 500 ms` and `<= max(1 ms, 2 × minRTT)` over a rolling 10 s window), smooth cross-device clock slope within `[0.998, 1.002]` (`30 s` holdover), and bound stale-sample expiry by monotonic `RTT/2 + drift growth`.
+- **Adaptive Buffer, Time-Stretch & Concealment**: In adaptive mode, `PlayoutController` tracks the **98th percentile** of recent arrival delays (up to 256 samples) with asymmetric slewing (**`0.2 ms/ms`** fast ramp-up against bursts, **`0.005 ms/ms`** gradual drain back down) and drives WOLA pitch-matched time-stretch (`StreamingTimeStretch`, up to **`±5%`** outside a `±2.5 ms` deadzone). Audio transfers through a lock-free C11 atomic SPSC ring (`AudioRing.c`, 4,800 frames / 100 ms default) paired with a fine `±1000 ppm` `DriftController` resampler (`lowPassAlpha = 0.02`, frozen during concealment or heavy time-stretch). Unrecovered gaps invoke `MusicConcealment` (pitch-period autocorrelation over `48–480` frames with an ~10 ms `exp(-n/480)` decay).
+
+### 2. USB ↔ Wi-Fi Automatic Failover
+
+- **Cryptographic Identity Grouping**: On every USB connection, Windows transmits an unauthenticated `HPUQ` Flag `1` discovery frame carrying its 64-hex `SHA256(DER SPKI)` matching DNS-SD TXT `id`, so `ReceiverConnectionCoordinator` groups Wi-Fi and USB routes under one logical PC without relying on hostnames or IPs *(QUIC leaf SPKI pinning + SPAKE2/HMAC remain authoritative before any audio flows)*.
+- **Clean USB Preemption**: In **Automatic** mode, when USB completes authentication, `ConnectionSelectionPolicy` (iPad) and `ConnectionSelection` (Windows) cleanly displace the active LAN session (`allow_multiple` off, or per-peer replacement on `main`), rebuild the stream and clock mapping, and upgrade playback to the USB cable (`usbmuxd` -> `127.0.0.1:52138` `HPUQ` frames with 100 ms / 128-frame / 64 KiB write queue limits).
+- **Unplug Fallback & Background Recovery**: Unplugging the cable immediately triggers `ReceiverConnectionCoordinator` + `NWPathMonitor` to fall back to the remembered LAN route with exponential backoff (`1 s` → `10 s` cap), while `PlaybackBackgroundRecovery` holds a single non-renewing **20 s** iOS background recovery window during active playback. Manual **Disconnect** / **Pause** pauses auto-reconnect; explicit authentication rejection halts background retries without deleting Keychain credentials.
+
+### 3. Measured Hardware Benchmarks & Simulation Boundaries
+
+All measurements below reflect recorded repository test datasets *(never cherry-picked best-of-1 runs)* alongside their explicit scope boundaries:
+
+| Scenario & Source | Conditions & Budget | Measured Results & Notes |
+| --- | --- | --- |
+| **Physical USB Music Benchmark** ([`docs/compression-tests.md`](docs/compression-tests.md)) | iPad build 162, 32 rounds × 60 s across Float32/PCM16 & Opus `192`/`256 kbps` (`2.5`/`5`/`10 ms`), `225/300 ms` budget (`11 ms` output reserve) | **0.000% missing source frames** (`0.0 ms` longest gap, `0` decode failures) across all 32 Datagram & Reliable rounds. Windows encode p99 `0.002–0.124 ms` (`0.068–0.124 ms` Opus); iPad decode p99 `0.019–0.506 ms` (`0.152–0.506 ms` Opus). |
+| **Physical Weak Wi-Fi Music Benchmark** ([`docs/validation-matrix.md`](docs/validation-matrix.md#compression-test-candidate-evidence-2026-10-20)) | iPad build 162, same 32 × 60 s matrix in weak Wi-Fi placement (`225/300 ms` budget) | **Opus 256 kbps @ 5 ms** cuts application wire bytes by **~90.3%** vs. Float32 PCM (`2,304,000 B` vs. `23,808,000 B` per 60 s); **192 kbps @ 10 ms** cuts **93.15%** (excludes QUIC/IP/ACK). iPad Opus decode p99 **`0.171–0.492 ms`** (`< 0.50 ms`). Source gaps (rep 1 / 2): Datagram Float32 `0.596% / 0.613%` (max `15 / 17.5 ms`); Datagram Opus 256 @ 5 ms `0.158% / 0.529%` (max `10 / 20 ms`); Reliable PCM & Opus 256 @ 5 ms `0.000% / 0.000%`, though late-session Wi-Fi bursts still caused `80–150 ms` gaps on 2 Opus 10 ms / 192 kbps Reliable rounds. |
+| **2.4 GHz Wi-Fi Room vs. Router-Adjacent** | Build 99, 20 × 30 s rounds per location (`108,000` Datagram + `108,000` Reliable packets each) | Placing the iPad next to the router reduced Datagram packet loss by **68.64%** (`0.6731%` → `0.2111%`), Datagram P99 extra arrival delay `67.46 ms` → `32.21 ms` (max gap `1184.03 ms` → `258.92 ms`), and Reliable P99 extra arrival delay `45.88 ms` → `33.34 ms` (`0` lost packets). |
+| **Offline Controller Simulation** ([`diagnostics/offline-transport.md`](diagnostics/offline-transport.md)) | 2,400 × 30 s synthetic cases at **`50 / 100 ms`** default budget (Swift `PlayoutController` + C++ `ReliableAudioLag`, excludes PHY/audio DSP) | `healthy`: **`0.000%`** unavailable source; `jitter` (adaptive Datagram / Reliable corrected): **`0.947%`** / **`1.278%`**; synthetic `weak_wifi`: **`8.386%`** Datagram — illustrating why `50/100 ms` suffices on healthy LAN while weak Wi-Fi benefits from auto-tuning upward. |
 
 ## Advanced Settings & Diagnostics
 
