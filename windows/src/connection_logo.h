@@ -112,7 +112,7 @@ struct ConnectionLogo {
       count_.Visibility(digit.empty() ? Visibility::Collapsed : Visibility::Visible);
       if (!digit.empty()) {
         const auto position = [](ConnectionCountPoint point) -> Point {
-          return {static_cast<float>(832 + point.x * 126), static_cast<float>(615 + point.y * 220)};
+          return {static_cast<float>(897 + point.x * 106), static_cast<float>(629 + point.y * 220)};
         };
         winrt::Microsoft::UI::Xaml::Media::PathFigure figure;
         figure.StartPoint(position(digit.front()));

@@ -114,8 +114,8 @@ HICON DrawTrayIcon(int size, bool running, bool connected, bool usb,
   std::vector<Stroke> count_strokes;
   for (std::size_t i = 1; i < digit.size(); ++i) {
     const auto start = digit[i - 1], end = digit[i];
-    count_strokes.push_back({10.5 + start.x * 2, 7.5 + start.y * 3,
-                             10.5 + end.x * 2, 7.5 + end.y * 3});
+    count_strokes.push_back({11.5 + start.x * 2, 7.5 + start.y * 3,
+                             11.5 + end.x * 2, 7.5 + end.y * 3});
   }
   const auto covers = [](const Stroke& line, double x, double y, double radius = .70) {
     const auto dx = line.x2 - line.x1, dy = line.y2 - line.y1;
