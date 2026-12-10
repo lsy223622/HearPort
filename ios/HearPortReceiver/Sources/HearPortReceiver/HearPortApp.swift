@@ -1149,9 +1149,16 @@ import AppIntents
             ]
         )
         activeReceiver.debugSessionDiagnostics.configureConnection(path: route.path, id: id)
+        let deviceType: ReceiverDeviceType
+        switch UIDevice.current.userInterfaceIdiom {
+        case .pad: deviceType = .iPad
+        case .phone: deviceType = .iPhone
+        default: deviceType = .unspecified
+        }
         let session = ReceiverControlSession(
             receiver: activeReceiver,
             audioMode: audioMode,
+            deviceType: deviceType,
             provider: PairingSecurity.defaultSpake2Provider()
         )
         var resolvedNetworkEndpoint = ""

@@ -15,6 +15,14 @@ enum AuthMode {
   AUTH_MODE_ONE_TIME = 3;
 }
 
+enum ReceiverDeviceType {
+  RECEIVER_DEVICE_TYPE_UNSPECIFIED = 0;
+  RECEIVER_DEVICE_TYPE_IPAD = 1;
+  RECEIVER_DEVICE_TYPE_IPHONE = 2;
+  RECEIVER_DEVICE_TYPE_ANDROID_PHONE = 3;
+  RECEIVER_DEVICE_TYPE_ANDROID_TABLET = 4;
+}
+
 enum ErrorCode {
   ERROR_CODE_UNSPECIFIED = 0; // invalid on the wire
   ERROR_CODE_PROTOCOL = 1;
@@ -33,6 +41,7 @@ message ConnectRequest {
   // MUST be empty for AUTH_MODE_PAIR and AUTH_MODE_ONE_TIME.
   bytes peer_id = 2;
   uint32 features = 3;          // Optional feature bitset; unknown bits are ignored.
+  ReceiverDeviceType device_type = 4; // Optional display metadata, independent of the connection path.
 }
 
 message SessionReady {

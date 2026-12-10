@@ -7,6 +7,7 @@ public final class ReceiverControlSession {
     public let transport: HearPortQuicTransport
     private let diagnostics: HearPortDiagnostics
     private let audioMode: AudioTransportMode
+    private let deviceType: ReceiverDeviceType
 
     public var onSessionEnded: ((UInt32) -> Void)?
     private var ending = false
@@ -98,6 +99,7 @@ public final class ReceiverControlSession {
         receiver: HearPortReceiver,
         transport: HearPortQuicTransport? = nil,
         audioMode: AudioTransportMode = .datagram,
+        deviceType: ReceiverDeviceType = .unspecified,
         provider: any Spake2Provider = UnavailableSpake2Provider(),
         keychain: KeychainRememberedCredentialStore = KeychainRememberedCredentialStore()
     ) {
@@ -105,6 +107,7 @@ public final class ReceiverControlSession {
         self.transport = transport ?? HearPortQuicTransport(diagnostics: receiver.diagnostics,
                                                            audioMode: audioMode)
         self.audioMode = audioMode
+        self.deviceType = deviceType
         diagnostics = receiver.diagnostics
         self.provider = provider
         self.keychain = keychain
@@ -451,7 +454,7 @@ public final class ReceiverControlSession {
             (audioMode == .reliable ? ControlFeature.reliableAudio : 0)
         let envelope = ControlEnvelope(.connectRequest(authMode: mode,
                                                        peerID: peerID,
-                                                       features: features))
+                                                       features: features, deviceType: deviceType))
         do {
             guard receiver.beginAuthentication(authMode: mode, peerID: peerID) else {
                 throw PairingSecurityError.providerFailure(-5)
