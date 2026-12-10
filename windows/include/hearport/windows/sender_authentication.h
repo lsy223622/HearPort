@@ -20,7 +20,8 @@
 
 namespace hearport::windows {
 
-struct SystemVolumeState {
+struct ReceiverVolumeState {
+  wire::ReceiverDeviceType device_type = wire::ReceiverDeviceType::unspecified;
   std::optional<std::uint32_t> percent;
   bool adjusting = false;
 };
@@ -52,7 +53,7 @@ class SenderAuthentication {
   std::string pairing_pin() const;
   void SetConnectionHandler(std::function<void(bool, bool, std::uint64_t)> handler);
   void SetCalibrationRequestHandler(std::function<void(CalibrationOptions)> handler);
-  std::optional<SystemVolumeState> SystemVolume(std::uint64_t session);
+  std::optional<ReceiverVolumeState> ReceiverVolume(std::uint64_t session);
   bool RequestSystemVolume(std::uint64_t session, std::optional<std::uint32_t> percent);
 
   bool HandleControlPayload(std::span<const std::byte> payload);
@@ -115,6 +116,7 @@ class SenderAuthentication {
   bool peer_supports_live_compression_ = false;
   bool peer_supports_calibration_ = false;
   bool peer_supports_system_volume_ = false;
+  wire::ReceiverDeviceType device_type_ = wire::ReceiverDeviceType::unspecified;
   std::optional<std::uint32_t> system_volume_;
   std::uint32_t volume_request_id_ = 0;
   bool volume_request_pending_ = false;

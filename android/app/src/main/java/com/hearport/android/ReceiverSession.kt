@@ -31,6 +31,7 @@ internal class ReceiverSession(
     private val pin: String?,
     private val savePair: Boolean,
     private val profile: PlaybackProfile,
+    private val deviceType: ReceiverDeviceType,
     private val volume: ((Int?) -> Int?)?,
     private val onPaired: (Credential, Computer) -> Unit,
     private val onReady: () -> Unit,
@@ -184,7 +185,7 @@ internal class ReceiverSession(
             (if (volume != null && (remembered != null || savePair)) SYSTEM_VOLUME else 0) or
             (if (diagnostics != null) DIAGNOSTICS_UPLOAD or NETWORK_PROBE or NETWORK_PROBE_REPEAT or MUSIC_TEST or
                 COMPRESSION_MUSIC or ENVIRONMENT_CALIBRATION or ADAPTIVE_CALIBRATION else 0)
-        val request = ConnectRequest.newBuilder().setFeatures(offered)
+        val request = ConnectRequest.newBuilder().setFeatures(offered).setDeviceType(deviceType)
         if (remembered != null) {
             request.authMode = AuthMode.AUTH_MODE_REMEMBERED
             request.peerId = ByteString.copyFrom(remembered.peerId)

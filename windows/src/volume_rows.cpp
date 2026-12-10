@@ -24,6 +24,7 @@ struct VolumeRows::Row : std::enable_shared_from_this<Row> {
   VolumeChange change;
   Grid grid;
   Slider slider;
+  TextBlock title;
   TextBlock percentage;
   Button mute{nullptr};
   SymbolIcon speaker{nullptr};
@@ -36,10 +37,10 @@ struct VolumeRows::Row : std::enable_shared_from_this<Row> {
   bool setting = false;
 
   Row(const VolumeRowValue& value, VolumeChange callback, bool show_mute)
-      : session(value.session), name(value.name), change(std::move(callback)) {
+      : session(value.session), change(std::move(callback)) {
     grid.Height(row_height);
     grid.ColumnSpacing(8);
-    for (const auto width : {GridLength{24, GridUnitType::Pixel}, GridLength{100, GridUnitType::Pixel},
+    for (const auto width : {GridLength{24, GridUnitType::Pixel}, GridLength{146, GridUnitType::Pixel},
                              GridLength{1, GridUnitType::Star}, GridLength{44, GridUnitType::Pixel}}) {
       ColumnDefinition column;
       column.Width(width);
@@ -56,8 +57,6 @@ struct VolumeRows::Row : std::enable_shared_from_this<Row> {
     } else {
       grid.Children().Append(speaker);
     }
-    TextBlock title;
-    title.Text(name);
     title.TextTrimming(TextTrimming::CharacterEllipsis);
     title.VerticalAlignment(VerticalAlignment::Center);
     Grid::SetColumn(title, 1);
@@ -66,7 +65,6 @@ struct VolumeRows::Row : std::enable_shared_from_this<Row> {
     slider.StepFrequency(1);
     slider.IsThumbToolTipEnabled(false);
     slider.VerticalAlignment(VerticalAlignment::Center);
-    Automation::AutomationProperties::SetName(slider, name);
     Grid::SetColumn(slider, 2);
     grid.Children().Append(slider);
     percentage.VerticalAlignment(VerticalAlignment::Center);
@@ -93,7 +91,14 @@ struct VolumeRows::Row : std::enable_shared_from_this<Row> {
     }
   }
 
-  void Set(std::optional<std::uint32_t> value) {
+  void Set(const VolumeRowValue& entry) {
+    if (name != entry.name) {
+      name = entry.name;
+      title.Text(name);
+      ToolTipService::SetToolTip(title, winrt::box_value(name));
+      Automation::AutomationProperties::SetName(slider, name);
+    }
+    const auto value = entry.percent;
     shown = value;
     if (!value) { dragging = false; pending.reset(); wheel = 0; }
     slider.IsEnabled(value.has_value());
@@ -194,7 +199,7 @@ void VolumeRows::Set(std::span<const VolumeRowValue> values) {
     }
     rows_ = std::move(next);
   }
-  for (std::size_t i = 0; i < values.size(); ++i) rows_[i]->Set(values[i].percent);
+  for (std::size_t i = 0; i < values.size(); ++i) rows_[i]->Set(values[i]);
 }
 
 void VolumeRows::CancelDrags() {

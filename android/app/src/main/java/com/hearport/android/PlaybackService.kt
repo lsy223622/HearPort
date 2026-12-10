@@ -1,5 +1,7 @@
 package com.hearport.android
 
+import hearport.v1.HearportV1.ReceiverDeviceType
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -398,6 +400,9 @@ class PlaybackService : MediaSessionService() {
         lateinit var attempt: Attempt
         val session = ReceiverSession(
             path, computer, saved, settings.pin, settings.remember, profile,
+            deviceType = if (resources.configuration.smallestScreenWidthDp >= 600)
+                ReceiverDeviceType.RECEIVER_DEVICE_TYPE_ANDROID_TABLET
+            else ReceiverDeviceType.RECEIVER_DEVICE_TYPE_ANDROID_PHONE,
             volume = (::volume).takeIf { prefs.allowVolume },
             onPaired = { record, pc ->
                 credentials.save(record, pc)

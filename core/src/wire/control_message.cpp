@@ -162,6 +162,10 @@ bool NoControlHeaderFields(const ControlEnvelope& envelope) noexcept {
 }
 
 bool ValidateEnvelope(const ControlEnvelope& envelope) noexcept {
+  if (envelope.type != ControlMessageType::connect_request &&
+      envelope.device_type != ReceiverDeviceType::unspecified) {
+    return false;
+  }
   if (envelope.type != ControlMessageType::audio_progress &&
       envelope.type != ControlMessageType::repair_request &&
       (envelope.audio_generation != 0 || envelope.audio_sequence != 0 ||
@@ -320,6 +324,11 @@ bool ParseConnect(std::span<const std::byte> bytes,
       if (!reader.ReadBytes(envelope.bytes1)) return false;
     } else if (field == 3 && wire_type == 0) {
       if (!reader.ReadVarint(envelope.feature_bits)) return false;
+    } else if (field == 4 && wire_type == 0) {
+      std::uint32_t value = 0;
+      if (!reader.ReadVarint(value)) return false;
+      envelope.device_type = value <= static_cast<std::uint32_t>(ReceiverDeviceType::android_tablet)
+          ? static_cast<ReceiverDeviceType>(value) : ReceiverDeviceType::unspecified;
     } else if (!reader.Skip(wire_type)) {
       return false;
     }
@@ -706,6 +715,8 @@ std::vector<std::byte> EncodeControlEnvelope(const ControlEnvelope& envelope) {
         AppendTag(3, 0, submessage);
         AppendVarint(envelope.feature_bits, submessage);
       }
+      if (envelope.device_type != ReceiverDeviceType::unspecified)
+        scalar(4, static_cast<std::uint32_t>(envelope.device_type));
       break;
     case ControlMessageType::session_ready:
       if (envelope.feature_bits != 0) {

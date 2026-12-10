@@ -77,6 +77,17 @@ int main() {
   assert(decoded_connect->type == ControlMessageType::connect_request);
   assert(decoded_connect->auth_mode == AuthMode::pair);
 
+  const auto identified_connect = Envelope(1, Join({VarintField(1, 2), VarintField(4, 3)}));
+  const auto decoded_identified = hearport::wire::DecodeControlEnvelope(identified_connect);
+  Require(decoded_identified &&
+              hearport::wire::EncodeControlEnvelope(*decoded_identified) == identified_connect,
+          "connect request preserves the receiver device type");
+  const auto future_connect = Envelope(1, Join({VarintField(1, 2), VarintField(4, 99)}));
+  const auto decoded_future = hearport::wire::DecodeControlEnvelope(future_connect);
+  Require(decoded_future &&
+              hearport::wire::EncodeControlEnvelope(*decoded_future) == connect_bytes,
+          "unknown receiver device type leaves the connection usable");
+
   ControlEnvelope ack;
   ack.type = ControlMessageType::start_stream_ack;
   ack.stream_id = 7;

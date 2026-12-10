@@ -20,6 +20,10 @@
 
 ---
 
+## Receiver Device Type
+
+`ConnectRequest.device_type` is optional display metadata. Omitted or unrecognized values leave the device type unspecified. The sender determines whether the active connection uses LAN or USB from its transport.
+
 ## Live Audio Format Negotiation
 
 ### Live Opus (`capability bit 512`)

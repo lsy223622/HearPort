@@ -163,7 +163,7 @@ std::vector<DeviceVolumeState> SenderHost::SystemVolumes() {
   std::vector<DeviceVolumeState> result;
   for (unsigned i = 0; i < kReceiverSlots; ++i) {
     if (!sessions[i]) continue;
-    if (const auto volume = authentications_[i]->SystemVolume(sessions[i])) {
+    if (const auto volume = authentications_[i]->ReceiverVolume(sessions[i])) {
       result.push_back({sessions[i], i == kUsbSlot ? 0 : i + (i < kUsbSlot ? 1 : 0), *volume});
     }
   }

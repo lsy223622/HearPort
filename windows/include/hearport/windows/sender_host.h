@@ -9,7 +9,7 @@ namespace hearport::windows {
 struct DeviceVolumeState {
   std::uint64_t session;
   unsigned network_number;  // 0 for USB
-  SystemVolumeState volume;
+  ReceiverVolumeState volume;
 };
 
 class SenderHost {

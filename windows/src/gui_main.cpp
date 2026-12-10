@@ -553,8 +553,22 @@ class Application {
         value = edit.position;
       }
       if (poll && !editing) host_->RequestSystemVolume(session, std::nullopt);
-      auto name = network_number == 0 ? Tr(L"USB device", L"USB 设备")
-          : Tr(L"Network ", L"网络设备 ") + std::to_wstring(network_number);
+      using hearport::wire::ReceiverDeviceType;
+      auto name = Tr(L"Device", L"设备");
+      switch (volume.device_type) {
+        case ReceiverDeviceType::ipad: name = L"iPad"; break;
+        case ReceiverDeviceType::iphone: name = L"iPhone"; break;
+        case ReceiverDeviceType::android_phone: name = Tr(L"Android phone", L"安卓手机"); break;
+        case ReceiverDeviceType::android_tablet: name = Tr(L"Android tablet", L"安卓平板"); break;
+        case ReceiverDeviceType::unspecified: break;
+      }
+      name += network_number == 0 ? L" · USB" : Tr(L" · LAN", L" · 局域网");
+      if (network_number != 0 && std::ranges::any_of(reports, [&](const auto& other) {
+            return other.network_number != 0 && other.session != session &&
+                   other.volume.device_type == volume.device_type;
+          })) {
+        name += L" " + std::to_wstring(network_number);
+      }
       values.push_back({session, std::move(name), value});
     }
     main_window_->SetVolumes(values);

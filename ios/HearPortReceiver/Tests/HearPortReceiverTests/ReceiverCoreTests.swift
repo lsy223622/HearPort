@@ -33,6 +33,13 @@ final class ReceiverCoreTests: XCTestCase {
         XCTAssertEqual(try connect.encoded(), Data([0x0a, 0x02, 0x08, 0x02]))
         XCTAssertEqual(try ControlEnvelope.decode(connect.encoded()), connect)
 
+        let ipad = ControlEnvelope(.connectRequest(authMode: .pair, peerID: Data(), features: 0, deviceType: .iPad))
+        let ipadBytes = envelope(1, body: varintField(1, 2) + varintField(4, 1))
+        XCTAssertEqual(try ipad.encoded(), ipadBytes)
+        XCTAssertEqual(try ControlEnvelope.decode(ipadBytes), ipad)
+        let futureDevice = envelope(1, body: varintField(1, 2) + varintField(4, 99))
+        XCTAssertEqual(try ControlEnvelope.decode(futureDevice), connect)
+
         let ack = ControlEnvelope(.startStreamAck(7))
         XCTAssertEqual(try ack.encoded(), Data([0xfa, 0x01, 0x02, 0x08, 0x07]))
         XCTAssertEqual(try ControlEnvelope.decode(ack.encoded()), ack)

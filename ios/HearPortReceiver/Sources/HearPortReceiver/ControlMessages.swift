@@ -36,6 +36,14 @@ public enum ControlFeature {
     public static let adaptivePcm: UInt32 = 4096
 }
 
+public enum ReceiverDeviceType: UInt32, Sendable {
+    case unspecified = 0
+    case iPad = 1
+    case iPhone = 2
+    case androidPhone = 3
+    case androidTablet = 4
+}
+
 public struct AudioProgressTiming: Equatable, Sendable {
     public let playedSourceFrame: UInt64?
     public let generatedAt: UInt64
@@ -47,7 +55,7 @@ let diagnosticReportChunkMaxBytes = 60 * 1024
 public enum ControlMessage: Equatable, Sendable {
     case sessionEnd(reason: UInt32)
     case sessionEndAck
-    case connectRequest(authMode: AuthMode, peerID: Data, features: UInt32)
+    case connectRequest(authMode: AuthMode, peerID: Data, features: UInt32, deviceType: ReceiverDeviceType = .unspecified)
     case sessionReady(features: UInt32)
     case error(code: ErrorCode, message: String)
     case pairSpakeA(Data)
@@ -132,7 +140,7 @@ public struct ControlEnvelope: Equatable, Sendable {
             if let percent { writer.writeVarintField(2, value: percent) }
             body = writer.data
             if case .systemVolumeRequest = message { field = 47 } else { field = 48 }
-        case let .connectRequest(authMode, peerID, features):
+        case let .connectRequest(authMode, peerID, features, deviceType):
             guard (authMode == .remembered && peerID.count == 16) ||
                     (authMode != .remembered && peerID.isEmpty) else {
                 throw ControlMessageError.invalidMessage
@@ -141,6 +149,7 @@ public struct ControlEnvelope: Equatable, Sendable {
             writer.writeVarintField(1, value: authMode.rawValue)
             if !peerID.isEmpty { writer.writeBytesField(2, value: peerID) }
             if features != 0 { writer.writeVarintField(3, value: features) }
+            if deviceType != .unspecified { writer.writeVarintField(4, value: deviceType.rawValue) }
             body = writer.data
             field = 1
         case let .sessionReady(features):
@@ -457,7 +466,13 @@ public struct ControlEnvelope: Equatable, Sendable {
         } else {
             throw ControlMessageError.invalidMessage
         }
-        return .connectRequest(authMode: mode, peerID: peerID, features: features)
+        let deviceType: ReceiverDeviceType
+        if case let .varint(value)? = fields[4] {
+            deviceType = ReceiverDeviceType(rawValue: value) ?? .unspecified
+        } else {
+            deviceType = .unspecified
+        }
+        return .connectRequest(authMode: mode, peerID: peerID, features: features, deviceType: deviceType)
     }
 
     private static func parseSessionReady(_ data: Data) throws -> ControlMessage {

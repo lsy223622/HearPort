@@ -117,11 +117,11 @@ bool SenderAuthentication::CanControlSystemVolume() const {
          !service_.music_test() && !service_.environment_calibration();
 }
 
-std::optional<SystemVolumeState> SenderAuthentication::SystemVolume(std::uint64_t session) {
+std::optional<ReceiverVolumeState> SenderAuthentication::ReceiverVolume(std::uint64_t session) {
   std::lock_guard lock(mutex_);
   if (!session || session != volume_session_) return std::nullopt;
-  return CanControlSystemVolume() ? SystemVolumeState{system_volume_, volume_adjusting_}
-                                  : SystemVolumeState{};
+  if (!CanControlSystemVolume()) return ReceiverVolumeState{device_type_};
+  return ReceiverVolumeState{device_type_, system_volume_, volume_adjusting_};
 }
 
 bool SenderAuthentication::RequestSystemVolume(std::uint64_t session, std::optional<std::uint32_t> percent) {
@@ -175,6 +175,7 @@ bool SenderAuthentication::HandleConnect(
   if (!service_.ConfigureAudioFormat(default_format)) return false;
   peer_supports_calibration_ = (envelope.feature_bits & wire::kFeatureEnvironmentCalibration) != 0;
   peer_supports_system_volume_ = (envelope.feature_bits & wire::kFeatureSystemVolume) != 0;
+  device_type_ = envelope.device_type;
   peer_coordinated_audio_ = (envelope.feature_bits & wire::kFeatureCoordinatedAudio) != 0;
   service_.ConfigureCoordinatedAudio(peer_coordinated_audio_);
   service_.ConfigureAdaptivePcm(peer_coordinated_audio_ &&
@@ -652,6 +653,7 @@ void SenderAuthentication::Reset() noexcept {
   peer_coordinated_audio_ = false;
   peer_supports_calibration_ = false;
   peer_supports_system_volume_ = false;
+  device_type_ = wire::ReceiverDeviceType::unspecified;
   system_volume_.reset();
   volume_request_pending_ = false;
   volume_adjusting_ = false;

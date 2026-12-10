@@ -11,6 +11,14 @@
 
 namespace hearport::wire {
 
+enum class ReceiverDeviceType : std::uint32_t {
+  unspecified = 0,
+  ipad = 1,
+  iphone = 2,
+  android_phone = 3,
+  android_tablet = 4,
+};
+
 enum class ControlMessageType : std::uint8_t {
   session_end,
   session_end_ack,
@@ -70,6 +78,7 @@ struct ControlEnvelope {
   std::vector<std::byte> bytes2;
   std::uint32_t stream_id = 0;
   std::uint32_t feature_bits = 0;
+  ReceiverDeviceType device_type = ReceiverDeviceType::unspecified;
   std::uint32_t duration_seconds = 0;
   std::uint32_t reason = 0;
   std::uint32_t format_version = 0;
