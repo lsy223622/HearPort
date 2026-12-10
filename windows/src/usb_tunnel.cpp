@@ -332,6 +332,16 @@ struct UsbTunnel::Impl {
     unsigned retry=1; std::size_t rotation=0;
     while(!stop) {
       try {
+        if(auto accessory=FindAndroidAccessory()) {
+          retry=1;
+          PumpAndroid(*accessory);
+          continue;
+        }
+      } catch(const std::exception& e) {
+        if(!stop) ReportStatus(e.what());
+      }
+      if(stop) break;
+      try {
         auto query=Connect(); auto devices=Devices(Request(query.fd,"<key>MessageType</key><string>ListDevices</string>"));
         auto events=Connect(); Success(Request(events.fd,"<key>MessageType</key><string>Listen</string>"),"Listen");
         if(!devices.empty()) {
