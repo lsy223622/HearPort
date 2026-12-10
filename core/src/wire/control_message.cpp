@@ -166,6 +166,9 @@ bool ValidateEnvelope(const ControlEnvelope& envelope) noexcept {
       envelope.device_type != ReceiverDeviceType::unspecified) {
     return false;
   }
+  if (envelope.type != ControlMessageType::system_volume_report && envelope.volume_can_adjust) {
+    return false;
+  }
   if (envelope.type != ControlMessageType::audio_progress &&
       envelope.type != ControlMessageType::repair_request &&
       (envelope.audio_generation != 0 || envelope.audio_sequence != 0 ||
@@ -601,6 +604,10 @@ bool ParseSystemVolume(std::span<const std::byte> bytes, ControlEnvelope& envelo
       std::uint32_t percent = 0;
       if (!reader.ReadVarint(percent)) return false;
       envelope.volume_percent = percent;
+    } else if (field == 3 && wire == 0 && envelope.type == ControlMessageType::system_volume_report) {
+      std::uint32_t value = 0;
+      if (!reader.ReadVarint(value)) return false;
+      envelope.volume_can_adjust = value != 0;
     } else if (!reader.Skip(wire)) {
       return false;
     }
@@ -700,6 +707,7 @@ std::vector<std::byte> EncodeControlEnvelope(const ControlEnvelope& envelope) {
     case ControlMessageType::system_volume_report:
       scalar(1, envelope.request_id);
       if (envelope.volume_percent) scalar(2, *envelope.volume_percent);
+      if (envelope.volume_can_adjust) scalar(3, *envelope.volume_can_adjust);
       break;
     case ControlMessageType::repair_request:
       scalar(1, envelope.stream_id);

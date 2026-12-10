@@ -24,6 +24,10 @@
 
 `ConnectRequest.device_type` is optional display metadata. Omitted or unrecognized values leave the device type unspecified. The sender determines whether the active connection uses LAN or USB from its transport.
 
+## Playback Volume Permissions
+
+On a paired playback session, feature bit `8192` enables volume reports with an explicit `can_adjust` flag. A report may contain the current volume with `can_adjust = false`. A receiver checks its current permission before applying every write and can still report the actual volume when a write is denied. Legacy bit `2048` retains the paired read/write behavior.
+
 ## Live Audio Format Negotiation
 
 ### Live Opus (`capability bit 512`)

@@ -64,6 +64,7 @@ inline constexpr std::uint32_t kFeatureLiveCompression = 512u;
 inline constexpr std::uint32_t kFeatureAdaptiveCalibration = 1024u;
 inline constexpr std::uint32_t kFeatureSystemVolume = 2048u;
 inline constexpr std::uint32_t kFeatureAdaptivePcm = 4096u;
+inline constexpr std::uint32_t kFeatureSystemVolumePermissions = 8192u;
 inline constexpr std::size_t kDiagnosticReportChunkMaxBytes = 60u * 1024u;
 
 // This is the small, schema-shaped value used at the platform boundary. The
@@ -97,6 +98,7 @@ struct ControlEnvelope {
   std::uint32_t codec_lookahead_frames = 0;
   std::uint32_t request_id = 0;
   std::optional<std::uint32_t> volume_percent;
+  std::optional<bool> volume_can_adjust;
   std::uint64_t local_sent_ns = 0;
   std::uint64_t remote_received_ns = 0;
   std::uint64_t remote_sent_ns = 0;

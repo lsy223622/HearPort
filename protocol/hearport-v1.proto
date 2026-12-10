@@ -160,7 +160,7 @@ message RepairRequest {
   repeated uint32 sequences = 4 [packed = false];
 }
 
-// Negotiated by feature bit 2048 on an authenticated playback session.
+// Negotiated by feature bit 2048 (legacy) or 8192 on a paired playback session.
 message SystemVolumeRequest {
   uint32 request_id = 1;
   optional uint32 volume_percent = 2; // 0–100. Omitted to read.
@@ -168,6 +168,7 @@ message SystemVolumeRequest {
 message SystemVolumeReport {
   uint32 request_id = 1;
   optional uint32 volume_percent = 2; // 0–100. Omitted when unavailable.
+  optional bool can_adjust = 3;       // Present when feature bit 8192 is negotiated.
 }
 
 message ErrorMessage {

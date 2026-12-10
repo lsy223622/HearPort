@@ -34,6 +34,7 @@ public enum ControlFeature {
     public static let adaptiveCalibration: UInt32 = 1024
     public static let systemVolume: UInt32 = 2048
     public static let adaptivePcm: UInt32 = 4096
+    public static let systemVolumePermissions: UInt32 = 8192
 }
 
 public enum ReceiverDeviceType: UInt32, Sendable {

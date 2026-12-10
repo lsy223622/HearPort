@@ -35,6 +35,7 @@ struct VolumeRows::Row : std::enable_shared_from_this<Row> {
   int wheel = 0;
   bool dragging = false;
   bool setting = false;
+  bool adjustable = false;
 
   Row(const VolumeRowValue& value, VolumeChange callback, bool show_mute)
       : session(value.session), change(std::move(callback)) {
@@ -100,9 +101,10 @@ struct VolumeRows::Row : std::enable_shared_from_this<Row> {
     }
     const auto value = entry.percent;
     shown = value;
-    if (!value) { dragging = false; pending.reset(); wheel = 0; }
-    slider.IsEnabled(value.has_value());
-    if (mute) mute.IsEnabled(value.has_value());
+    adjustable = entry.adjustable && value.has_value();
+    if (!adjustable) { dragging = false; pending.reset(); wheel = 0; }
+    slider.IsEnabled(adjustable);
+    if (mute) mute.IsEnabled(adjustable);
     if (!dragging && !pending) {
       if (value && *value) unmuted = *value;
       setting = true;
@@ -123,7 +125,7 @@ struct VolumeRows::Row : std::enable_shared_from_this<Row> {
     slider.AddHandler(UIElement::PointerPressedEvent(), winrt::box_value(PointerEventHandler(
         [weak](auto&&, const PointerRoutedEventArgs& args) {
           const auto row = weak.lock();
-          if (!row || !row->shown) return;
+          if (!row || !row->adjustable) return;
           const auto point = args.GetCurrentPoint(row->slider);
           if (point.PointerDeviceType() == winrt::Microsoft::UI::Input::PointerDeviceType::Mouse &&
               !point.Properties().IsLeftButtonPressed()) return;
@@ -138,7 +140,7 @@ struct VolumeRows::Row : std::enable_shared_from_this<Row> {
     slider.AddHandler(UIElement::PointerWheelChangedEvent(), winrt::box_value(PointerEventHandler(
         [weak](auto&&, const PointerRoutedEventArgs& args) {
           const auto row = weak.lock();
-          if (!row || !row->shown) return;
+          if (!row || !row->adjustable) return;
           const auto wheel = args.GetCurrentPoint(row->slider).Properties();
           if (wheel.IsHorizontalMouseWheel()) return;
           args.Handled(true);
@@ -150,7 +152,7 @@ struct VolumeRows::Row : std::enable_shared_from_this<Row> {
         })), true);
     slider.ValueChanged([weak](auto&&, auto&&) {
       const auto row = weak.lock();
-      if (!row || row->setting || !row->shown) return;
+      if (!row || row->setting || !row->adjustable) return;
       row->Label();
       if (row->dragging) {
         row->change(row->session, true, false, row->Position());
@@ -166,7 +168,7 @@ struct VolumeRows::Row : std::enable_shared_from_this<Row> {
       });
     });
     if (mute) mute.Click([weak](auto&&, auto&&) {
-      if (const auto row = weak.lock(); row && row->shown && !row->dragging)
+      if (const auto row = weak.lock(); row && row->adjustable && !row->dragging)
         row->slider.Value(row->Position() ? 0 : row->unmuted);
     });
   }

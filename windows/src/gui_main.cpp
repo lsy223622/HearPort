@@ -538,21 +538,19 @@ class Application {
         : std::vector<hearport::windows::DeviceVolumeState>{};
     std::erase_if(volume_edits_, [&reports](const auto& entry) {
       const auto report = std::ranges::find(reports, entry.first, &hearport::windows::DeviceVolumeState::session);
-      return report == reports.end() || !report->volume.percent;
+      return report == reports.end() || !report->volume.adjustable;
     });
 
     std::vector<VolumeRowValue> values;
     values.reserve(reports.size());
     for (const auto& [session, network_number, volume] : reports) {
-      std::optional<std::uint32_t> value;
-      bool editing = false;
-      if (volume.percent) {
+      auto value = volume.percent;
+      if (value && volume.adjustable) {
         auto& edit = volume_edits_.try_emplace(session, VolumeEdit{*volume.percent}).first->second;
-        editing = edit.editing;
-        if (!editing && !volume.adjusting) edit.position = *volume.percent;
+        if (!edit.editing && !volume.adjusting) edit.position = *volume.percent;
         value = edit.position;
       }
-      if (poll && !editing) host_->RequestSystemVolume(session, std::nullopt);
+      if (poll) host_->RequestSystemVolume(session, std::nullopt);
       using hearport::wire::ReceiverDeviceType;
       auto name = Tr(L"Device", L"设备");
       switch (volume.device_type) {
@@ -569,7 +567,7 @@ class Application {
           })) {
         name += L" " + std::to_wstring(network_number);
       }
-      values.push_back({session, std::move(name), value});
+      values.push_back({session, std::move(name), value, volume.adjustable});
     }
     main_window_->SetVolumes(values);
     if (tray_popup_) tray_popup_->Update(connected_, usb_connected_, link_stability_, running_, values, ConnectedCount());

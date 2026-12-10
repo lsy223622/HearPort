@@ -24,6 +24,8 @@ internal class PeerMismatch : TrustRejected("This PC’s certificate does not ma
 internal class SenderStopped(val reason: Int) : IOException("The PC ended playback")
 internal data class SessionMetrics(val received: Int, val rendered: Int, val underruns: Int, val bufferedMs: Int)
 
+internal data class MediaVolume(val percent: Int, val adjustable: Boolean)
+
 internal class ReceiverSession(
     private val path: Path,
     private val computer: Computer?,
@@ -32,7 +34,8 @@ internal class ReceiverSession(
     private val savePair: Boolean,
     private val profile: PlaybackProfile,
     private val deviceType: ReceiverDeviceType,
-    private val volume: ((Int?) -> Int?)?,
+    private val legacyVolumeEnabled: Boolean,
+    private val volume: (Int?) -> MediaVolume?,
     private val onPaired: (Credential, Computer) -> Unit,
     private val onReady: () -> Unit,
     private val onAudio: (AudioBlock) -> Unit,
@@ -180,9 +183,11 @@ internal class ReceiverSession(
             (remembered != null && !sameIdentity(peer, remembered.spki))) {
             throw PeerMismatch()
         }
-        offered = COORDINATED or ADAPTIVE_PCM or LIVE_OPUS or
+        val volumeFeatures = if (remembered != null || savePair) {
+            SYSTEM_VOLUME_PERMISSIONS or (if (legacyVolumeEnabled) SYSTEM_VOLUME else 0)
+        } else 0
+        offered = COORDINATED or ADAPTIVE_PCM or LIVE_OPUS or volumeFeatures or
             (if (profile.mode == TransportMode.Reliable) RELIABLE else 0) or
-            (if (volume != null && (remembered != null || savePair)) SYSTEM_VOLUME else 0) or
             (if (diagnostics != null) DIAGNOSTICS_UPLOAD or NETWORK_PROBE or NETWORK_PROBE_REPEAT or MUSIC_TEST or
                 COMPRESSION_MUSIC or ENVIRONMENT_CALIBRATION or ADAPTIVE_CALIBRATION else 0)
         val request = ConnectRequest.newBuilder().setFeatures(offered).setDeviceType(deviceType)
@@ -356,12 +361,17 @@ internal class ReceiverSession(
             ControlEnvelope.MessageCase.DIAGNOSTICS_REPORT_RECEIVED -> confirmUpload(message.diagnosticsReportReceived.sessionId)
             ControlEnvelope.MessageCase.PROBE_MANIFEST -> handleManifest(message.probeManifest)
             ControlEnvelope.MessageCase.SYSTEM_VOLUME_REQUEST -> {
-                require(authenticated && negotiated and SYSTEM_VOLUME != 0)
+                val reportsPermission = negotiated and SYSTEM_VOLUME_PERMISSIONS != 0
+                require(authenticated && (reportsPermission || negotiated and SYSTEM_VOLUME != 0))
                 val request = message.systemVolumeRequest
                 val desired = if (request.hasVolumePercent()) request.volumePercent else null
                 require(desired == null || desired in 0..100)
                 val response = SystemVolumeReport.newBuilder().setRequestId(request.requestId)
-                volume?.invoke(desired)?.let { response.volumePercent = it }
+                val actual = volume(desired)
+                if (reportsPermission) response.canAdjust = actual?.adjustable == true
+                if (actual != null && (reportsPermission || actual.adjustable)) {
+                    response.volumePercent = actual.percent
+                }
                 post { setSystemVolumeReport(response) }
             }
             ControlEnvelope.MessageCase.SESSION_END -> {
@@ -849,6 +859,7 @@ internal class ReceiverSession(
         const val ADAPTIVE_CALIBRATION = 1024
         const val SYSTEM_VOLUME = 2048
         const val ADAPTIVE_PCM = 4096
+        const val SYSTEM_VOLUME_PERMISSIONS = 8192
         const val CLOSE_WAIT = 250_000_000L
         const val REPORT_CHUNK_BYTES = 60 * 1024
         const val REPORT_TIMEOUT = 30_000_000_000L

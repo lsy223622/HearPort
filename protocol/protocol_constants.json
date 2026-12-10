@@ -26,7 +26,8 @@
     "live_compression": 512,
     "adaptive_calibration": 1024,
     "system_volume": 2048,
-    "adaptive_pcm": 4096
+    "adaptive_pcm": 4096,
+    "system_volume_permissions": 8192
   },
   "audio_header_bytes": 8
 }

@@ -403,7 +403,8 @@ class PlaybackService : MediaSessionService() {
             deviceType = if (resources.configuration.smallestScreenWidthDp >= 600)
                 ReceiverDeviceType.RECEIVER_DEVICE_TYPE_ANDROID_TABLET
             else ReceiverDeviceType.RECEIVER_DEVICE_TYPE_ANDROID_PHONE,
-            volume = (::volume).takeIf { prefs.allowVolume },
+            legacyVolumeEnabled = prefs.allowVolume,
+            volume = ::volume,
             onPaired = { record, pc ->
                 credentials.save(record, pc)
                 scope.launch {
@@ -565,12 +566,18 @@ class PlaybackService : MediaSessionService() {
     private fun PcmOutput?.metrics() = if (this == null) SessionMetrics(0, 0, 0, 0)
         else SessionMetrics(received.get(), rendered.get(), underruns.get(), bufferedMs)
 
-    private fun volume(percent: Int?): Int? {
+    private fun volume(percent: Int?): MediaVolume? {
         val maximum = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-        if (maximum <= 0 || !prefs.allowVolume || audio.isVolumeFixed) return null
+        if (maximum <= 0) return null
+        val canAdjust = prefs.allowVolume && !audio.isVolumeFixed
+        val writeSucceeded = if (percent != null && canAdjust) {
+            runCatching {
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, (percent * maximum / 100.0).roundToInt(), 0)
+            }.isSuccess
+        } else true
         return runCatching {
-            if (percent != null) audio.setStreamVolume(AudioManager.STREAM_MUSIC, (percent * maximum / 100.0).roundToInt(), 0)
-            (audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100.0 / maximum).roundToInt()
+            val current = (audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100.0 / maximum).roundToInt()
+            MediaVolume(current, canAdjust && writeSucceeded)
         }.getOrNull()
     }
 

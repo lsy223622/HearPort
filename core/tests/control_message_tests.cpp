@@ -279,6 +279,13 @@ int main() {
     Require(hearport::wire::EncodeControlEnvelope(*decoded) == payload,
             "volume zero, omitted volume and maximum volume stay distinct");
   }
+  for (const auto can_adjust : {0u, 1u}) {
+    const auto permissions = Envelope(48, Join({VarintField(1, 7), VarintField(2, 40),
+                                                 VarintField(3, can_adjust)}));
+    const auto decoded = hearport::wire::DecodeControlEnvelope(permissions);
+    Require(decoded && hearport::wire::EncodeControlEnvelope(*decoded) == permissions,
+            "volume reports preserve explicit adjustment permission");
+  }
   Require(!hearport::wire::DecodeControlEnvelope(
               Envelope(47, Join({VarintField(1, 7), VarintField(2, 101)}))),
           "out-of-range system volume is rejected");

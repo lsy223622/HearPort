@@ -23,6 +23,7 @@ namespace hearport::windows {
 struct ReceiverVolumeState {
   wire::ReceiverDeviceType device_type = wire::ReceiverDeviceType::unspecified;
   std::optional<std::uint32_t> percent;
+  bool adjustable = false;
   bool adjusting = false;
 };
 
@@ -89,7 +90,7 @@ class SenderAuthentication {
   bool HandleReportEnd(const wire::ControlEnvelope& envelope);
   bool StartMediaStream(bool diagnostic = false);
   bool ChoosePairingPin();
-  bool CanControlSystemVolume() const;
+  bool CanReadSystemVolume() const;
 
   SenderService& service_;
   mutable std::mutex mutex_;
@@ -116,8 +117,10 @@ class SenderAuthentication {
   bool peer_supports_live_compression_ = false;
   bool peer_supports_calibration_ = false;
   bool peer_supports_system_volume_ = false;
+  bool peer_reports_volume_permission_ = false;
   wire::ReceiverDeviceType device_type_ = wire::ReceiverDeviceType::unspecified;
   std::optional<std::uint32_t> system_volume_;
+  bool volume_adjustable_ = false;
   std::uint32_t volume_request_id_ = 0;
   bool volume_request_pending_ = false;
   bool volume_adjusting_ = false;
