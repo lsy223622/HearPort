@@ -378,7 +378,13 @@ class PlaybackService : MediaSessionService() {
         val settings = configured ?: return
         val saved = credential
         val requested = prefs.profile(path)
-        val reserve = outputReserveMs()
+        val reserve = try {
+            outputReserveMs()
+        } catch (failure: Exception) {
+            nextAttempt[path] = android.os.SystemClock.elapsedRealtime() + RECOVERY_MS
+            if (active == null) finish(failure.message ?: "Could not initialize audio output.")
+            return
+        }
         // Keep the sender window large enough for one 10 ms Windows capture batch.
         val minimumWindow = if (requested.mode == TransportMode.Datagram) 10 else 5
         val minimumTarget = reserve + minimumWindow
