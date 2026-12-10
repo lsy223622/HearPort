@@ -317,6 +317,61 @@ bool SetAutoStart(bool enabled) {
   return result == ERROR_SUCCESS;
 }
 
+struct ReceiverLinkHistory {
+  std::optional<Clock::time_point> link_started_, last_link_poll_, last_link_response_, link_improvement_at_;
+  std::deque<std::pair<Clock::time_point, double>> link_observations_;
+  std::uint64_t last_link_ack_ = 0;
+  LinkStability link_stability_ = LinkStability::unknown, link_improving_to_ = LinkStability::unknown;
+
+  void Observe(const std::optional<hearport::windows::LinkTiming>& sample, Clock::time_point now) {
+    if (!link_started_ || (last_link_poll_ && now - *last_link_poll_ > std::chrono::seconds(3))) {
+      *this = {};
+      link_started_ = now;
+    }
+    if (!last_link_poll_ || now - *last_link_poll_ >= std::chrono::milliseconds(1800)) {
+      last_link_poll_ = now;
+      // Wait for fresh transport ACKs before taking another RTT observation.
+      if (sample && sample->rtt_us && sample->ack_frames > last_link_ack_) {
+        last_link_ack_ = sample->ack_frames;
+        last_link_response_ = now;
+        link_observations_.emplace_back(now, sample->rtt_us / 1000.0);
+      }
+      while (!link_observations_.empty() && now - link_observations_.front().first > std::chrono::seconds(12))
+        link_observations_.pop_front();
+
+      if (now - last_link_response_.value_or(*link_started_) > std::chrono::seconds(6)) {
+        link_stability_ = LinkStability::poor;
+        link_improvement_at_.reset();
+      } else if (link_observations_.size() < 3 ||
+                 link_observations_.back().first - link_observations_.front().first < std::chrono::seconds(4)) {
+        if (link_stability_ != LinkStability::poor) link_stability_ = LinkStability::unknown;
+      } else {
+        std::vector<double> sorted;
+        for (const auto& observation : link_observations_) sorted.push_back(observation.second);
+        std::sort(sorted.begin(), sorted.end());
+        const auto percentile = [&](double fraction) {
+          const auto position = (sorted.size() - 1) * fraction;
+          const auto low = static_cast<std::size_t>(position);
+          return sorted[low] + (sorted[std::min(low + 1, sorted.size() - 1)] - sorted[low]) * (position - low);
+        };
+        const auto variation = percentile(.9) - percentile(.1);
+        const auto candidate = variation <= 10 ? LinkStability::stable :
+                               variation <= 30 ? LinkStability::variable : LinkStability::poor;
+        if (link_stability_ == LinkStability::unknown || candidate <= link_stability_) {
+          link_stability_ = candidate;
+          link_improvement_at_.reset();
+        } else if (!link_improvement_at_ || link_improving_to_ != candidate) {
+          link_improving_to_ = candidate;
+          link_improvement_at_ = now;
+        } else if (now - *link_improvement_at_ >= std::chrono::seconds(8)) {
+          link_stability_ = candidate;
+          link_improvement_at_.reset();
+        }
+      }
+    }
+  }
+};
+
 class Application {
  public:
   explicit Application(bool start_hidden)
@@ -534,16 +589,24 @@ class Application {
   }
 
   void UpdateVolume(bool poll = false) {
-    const auto reports = host_ && connected_ ? host_->SystemVolumes()
+    const auto reports = host_ && connected_ ? host_->SystemVolumes(poll)
         : std::vector<hearport::windows::DeviceVolumeState>{};
     std::erase_if(volume_edits_, [&reports](const auto& entry) {
       const auto report = std::ranges::find(reports, entry.first, &hearport::windows::DeviceVolumeState::session);
       return report == reports.end() || !report->volume.adjustable;
     });
 
+    std::erase_if(receiver_links_, [&reports](const auto& entry) {
+      return std::ranges::find(reports, entry.first, &hearport::windows::DeviceVolumeState::session) == reports.end();
+    });
+    link_stability_ = LinkStability::unknown;
+    const auto now = Clock::now();
     std::vector<VolumeRowValue> values;
     values.reserve(reports.size());
-    for (const auto& [session, network_number, volume] : reports) {
+    for (const auto& [session, network_number, volume, preferred, timing] : reports) {
+      auto& link = receiver_links_[session];
+      if (poll) link.Observe(timing, now);
+      if (preferred) link_stability_ = link.link_stability_;
       auto value = volume.percent;
       if (value && volume.adjustable) {
         auto& edit = volume_edits_.try_emplace(session, VolumeEdit{*volume.percent}).first->second;
@@ -553,11 +616,12 @@ class Application {
       if (poll) host_->RequestSystemVolume(session, std::nullopt);
       using hearport::wire::ReceiverDeviceType;
       auto name = Tr(L"Device", L"设备");
+      auto form = VolumeDeviceForm::unknown;
       switch (volume.device_type) {
-        case ReceiverDeviceType::ipad: name = L"iPad"; break;
-        case ReceiverDeviceType::iphone: name = L"iPhone"; break;
-        case ReceiverDeviceType::android_phone: name = Tr(L"Android phone", L"安卓手机"); break;
-        case ReceiverDeviceType::android_tablet: name = Tr(L"Android tablet", L"安卓平板"); break;
+        case ReceiverDeviceType::ipad: name = L"iPad"; form = VolumeDeviceForm::tablet; break;
+        case ReceiverDeviceType::iphone: name = L"iPhone"; form = VolumeDeviceForm::phone; break;
+        case ReceiverDeviceType::android_phone: name = Tr(L"Android phone", L"安卓手机"); form = VolumeDeviceForm::phone; break;
+        case ReceiverDeviceType::android_tablet: name = Tr(L"Android tablet", L"安卓平板"); form = VolumeDeviceForm::tablet; break;
         case ReceiverDeviceType::unspecified: break;
       }
       name += network_number == 0 ? L" · USB" : Tr(L" · LAN", L" · 局域网");
@@ -567,81 +631,15 @@ class Application {
           })) {
         name += L" " + std::to_wstring(network_number);
       }
-      values.push_back({session, std::move(name), value, volume.adjustable});
+      values.push_back({session, std::move(name), value, volume.adjustable, form,
+                        network_number == 0, link.link_stability_});
     }
+    UpdateLinkPresentation();
     main_window_->SetVolumes(values);
     if (tray_popup_) tray_popup_->Update(connected_, usb_connected_, link_stability_, running_, values, ConnectedCount());
   }
 
-  void UpdateLinkStability() {
-    if (!connected_ || !service_) {
-      ResetLinkStability();
-      UpdateLinkPresentation();
-      return;
-    }
-
-    const auto now = Clock::now();
-    if (!link_started_ || (last_link_poll_ && now - *last_link_poll_ > std::chrono::seconds(3))) {
-      ResetLinkStability();
-      link_started_ = now;
-    }
-    if (!last_link_poll_ || now - *last_link_poll_ >= std::chrono::milliseconds(1800)) {
-      last_link_poll_ = now;
-      // Wait for fresh transport ACKs before taking another RTT observation.
-      const auto sample = service_->ReadLinkTiming();
-      if (sample && sample->rtt_us && sample->ack_frames > last_link_ack_) {
-        last_link_ack_ = sample->ack_frames;
-        last_link_response_ = now;
-        link_observations_.emplace_back(now, sample->rtt_us / 1000.0);
-      }
-      while (!link_observations_.empty() && now - link_observations_.front().first > std::chrono::seconds(12))
-        link_observations_.pop_front();
-
-      if (now - last_link_response_.value_or(*link_started_) > std::chrono::seconds(6)) {
-        link_stability_ = LinkStability::poor;
-        link_improvement_at_.reset();
-      } else if (link_observations_.size() < 3 ||
-                 link_observations_.back().first - link_observations_.front().first < std::chrono::seconds(4)) {
-        if (link_stability_ != LinkStability::poor) link_stability_ = LinkStability::unknown;
-      } else {
-        std::vector<double> sorted;
-        for (const auto& observation : link_observations_) sorted.push_back(observation.second);
-        std::sort(sorted.begin(), sorted.end());
-        const auto percentile = [&](double fraction) {
-          const auto position = (sorted.size() - 1) * fraction;
-          const auto low = static_cast<std::size_t>(position);
-          return sorted[low] + (sorted[std::min(low + 1, sorted.size() - 1)] - sorted[low]) * (position - low);
-        };
-        const auto variation = percentile(.9) - percentile(.1);
-        const auto candidate = variation <= 10 ? LinkStability::stable :
-                               variation <= 30 ? LinkStability::variable : LinkStability::poor;
-        if (link_stability_ == LinkStability::unknown || candidate <= link_stability_) {
-          link_stability_ = candidate;
-          link_improvement_at_.reset();
-        } else if (!link_improvement_at_ || link_improving_to_ != candidate) {
-          link_improving_to_ = candidate;
-          link_improvement_at_ = now;
-        } else if (now - *link_improvement_at_ >= std::chrono::seconds(8)) {
-          link_stability_ = candidate;
-          link_improvement_at_.reset();
-        }
-      }
-    }
-    UpdateLinkPresentation();
-  }
-
-  void ResetLinkStability() {
-    link_started_.reset();
-    last_link_poll_.reset();
-    last_link_response_.reset();
-    link_improvement_at_.reset();
-    link_observations_.clear();
-    last_link_ack_ = 0;
-    link_stability_ = LinkStability::unknown;
-  }
-
   void UpdateStatus(bool poll_volume = false) {
-    UpdateLinkStability();
     UpdateVolume(poll_volume);
     std::wstring heading;
     std::wstring detail;
@@ -1334,7 +1332,6 @@ class Application {
         return 0;
       case kConnectionMessage:
         if (unpair_pending_) return 0;
-        if (connected_ != (wparam != 0) || usb_connected_ != ((lparam & 2) != 0)) ResetLinkStability();
         connected_ = wparam != 0;
         usb_connected_ = (lparam & 2) != 0;
         if (host_) service_ = &host_->service();
@@ -1421,10 +1418,8 @@ class Application {
   bool allow_multiple_ = LoadPcmLimit(L"AllowMultipleReceivers", 1, 1) != 0;
   bool connected_ = false;
   bool usb_connected_ = false;
-  std::optional<Clock::time_point> link_started_, last_link_poll_, last_link_response_, link_improvement_at_;
-  std::deque<std::pair<Clock::time_point, double>> link_observations_;
-  std::uint64_t last_link_ack_ = 0;
-  LinkStability link_stability_ = LinkStability::unknown, link_improving_to_ = LinkStability::unknown;
+  std::map<std::uint64_t, ReceiverLinkHistory> receiver_links_;
+  LinkStability link_stability_ = LinkStability::unknown;
   bool certificate_ready_ = false;
   bool tray_ready_ = false;
   struct TrayLink {

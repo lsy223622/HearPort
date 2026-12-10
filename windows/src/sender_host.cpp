@@ -155,11 +155,13 @@ bool SenderHost::RemovePairing() {
 }
 std::string SenderHost::pairing_pin() const { return authentications_[0]->pairing_pin(); }
 SenderService& SenderHost::service() { std::lock_guard lock(mutex_); return *services_[last_]; }
-std::vector<DeviceVolumeState> SenderHost::SystemVolumes() {
+std::vector<DeviceVolumeState> SenderHost::SystemVolumes(bool sample_timing) {
   std::array<std::uint64_t, kReceiverSlots> sessions{};
+  unsigned preferred;
   {
     std::lock_guard lock(mutex_);
     if (stopping_) return {};
+    preferred = last_;
     for (unsigned i = 0; i < kReceiverSlots; ++i)
       if (ready_[i]) sessions[i] = volume_sessions_[i];
   }
@@ -167,7 +169,8 @@ std::vector<DeviceVolumeState> SenderHost::SystemVolumes() {
   for (unsigned i = 0; i < kReceiverSlots; ++i) {
     if (!sessions[i]) continue;
     if (const auto volume = authentications_[i]->ReceiverVolume(sessions[i])) {
-      result.push_back({sessions[i], i == kUsbSlot ? 0 : i + (i < kUsbSlot ? 1 : 0), *volume});
+      result.push_back({sessions[i], i == kUsbSlot ? 0 : i + (i < kUsbSlot ? 1 : 0), *volume,
+                        i == preferred, sample_timing ? services_[i]->ReadLinkTiming() : std::nullopt});
     }
   }
   return result;

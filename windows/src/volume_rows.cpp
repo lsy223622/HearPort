@@ -12,8 +12,11 @@
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.Primitives.h>
 #include <winrt/Microsoft.UI.Xaml.Input.h>
+#include <winrt/Microsoft.UI.Xaml.Media.h>
+#include <winrt/Microsoft.UI.Xaml.Shapes.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.UI.ViewManagement.h>
 
 using namespace winrt::Microsoft::UI::Xaml;
 using namespace winrt::Microsoft::UI::Xaml::Controls;
@@ -24,10 +27,15 @@ struct VolumeRows::Row : std::enable_shared_from_this<Row> {
   VolumeChange change;
   Grid grid;
   Slider slider;
-  TextBlock title;
+  TextBlock title{nullptr};
   TextBlock percentage;
   Button mute{nullptr};
   SymbolIcon speaker{nullptr};
+  FontIcon device_icon{nullptr}, transport_icon{nullptr}, usb_quality{nullptr};
+  Shapes::Line muted_slash{nullptr};
+  VolumeDeviceForm form = VolumeDeviceForm::unknown;
+  bool usb = false;
+  LinkStability stability = LinkStability::unknown;
   std::optional<std::uint32_t> shown;
   std::uint32_t drag_start = 0;
   std::uint32_t unmuted = 20;
@@ -41,53 +49,124 @@ struct VolumeRows::Row : std::enable_shared_from_this<Row> {
       : session(value.session), change(std::move(callback)) {
     grid.Height(row_height);
     grid.ColumnSpacing(8);
-    for (const auto width : {GridLength{24, GridUnitType::Pixel}, GridLength{146, GridUnitType::Pixel},
-                             GridLength{1, GridUnitType::Star}, GridLength{44, GridUnitType::Pixel}}) {
+    const auto add_column = [&](GridLength width) {
       ColumnDefinition column;
       column.Width(width);
       grid.ColumnDefinitions().Append(column);
-    }
-    speaker = SymbolIcon(Symbol::Volume);
-    speaker.VerticalAlignment(VerticalAlignment::Center);
+    };
+    add_column({show_mute ? 32.0 : 24.0, GridUnitType::Pixel});
+    if (!show_mute) add_column({146, GridUnitType::Pixel});
+    add_column({1, GridUnitType::Star});
+    add_column(show_mute ? GridLength{1, GridUnitType::Auto} : GridLength{44, GridUnitType::Pixel});
     if (show_mute) {
       mute = Button();
       mute.Padding({0, 0, 0, 0});
-      mute.Width(24);
-      mute.Content(speaker);
+      mute.BorderThickness({0, 0, 0, 0});
+      mute.Background(Media::SolidColorBrush(winrt::Windows::UI::Color{}));
+      mute.Width(32);
+      mute.Height(30);
+      mute.HorizontalContentAlignment(HorizontalAlignment::Center);
+      mute.VerticalAlignment(VerticalAlignment::Center);
+
+      StackPanel icon;
+      icon.Orientation(Orientation::Horizontal);
+      icon.Spacing(2);
+      Grid device;
+      device.Width(18);
+      device.Height(18);
+      device_icon = FontIcon();
+      device_icon.FontFamily(Media::FontFamily(L"Segoe Fluent Icons"));
+      device_icon.FontSize(17);
+      device.Children().Append(device_icon);
+      muted_slash = Shapes::Line();
+      muted_slash.X1(2); muted_slash.Y1(16);
+      muted_slash.X2(16); muted_slash.Y2(2);
+      muted_slash.StrokeThickness(1.5);
+      muted_slash.Visibility(Visibility::Collapsed);
+      device.Children().Append(muted_slash);
+      icon.Children().Append(device);
+      transport_icon = FontIcon();
+      transport_icon.FontFamily(Media::FontFamily(L"Segoe Fluent Icons"));
+      transport_icon.FontSize(11);
+      transport_icon.VerticalAlignment(VerticalAlignment::Center);
+      transport_icon.Foreground(Media::SolidColorBrush());
+      usb_quality = FontIcon();
+      usb_quality.FontFamily(Media::FontFamily(L"Segoe Fluent Icons"));
+      usb_quality.FontSize(7);
+      usb_quality.Foreground(transport_icon.Foreground());
+      StackPanel transport;
+      transport.VerticalAlignment(VerticalAlignment::Center);
+      transport.Children().Append(transport_icon);
+      transport.Children().Append(usb_quality);
+      icon.Children().Append(transport);
+      mute.Content(icon);
       grid.Children().Append(mute);
+      PaintLink();
     } else {
+      speaker = SymbolIcon(Symbol::Volume);
+      speaker.VerticalAlignment(VerticalAlignment::Center);
       grid.Children().Append(speaker);
+      title = TextBlock();
+      title.TextTrimming(TextTrimming::CharacterEllipsis);
+      title.VerticalAlignment(VerticalAlignment::Center);
+      Grid::SetColumn(title, 1);
+      grid.Children().Append(title);
     }
-    title.TextTrimming(TextTrimming::CharacterEllipsis);
-    title.VerticalAlignment(VerticalAlignment::Center);
-    Grid::SetColumn(title, 1);
-    grid.Children().Append(title);
     slider.Maximum(100);
     slider.StepFrequency(1);
     slider.IsThumbToolTipEnabled(false);
     slider.VerticalAlignment(VerticalAlignment::Center);
-    Grid::SetColumn(slider, 2);
+    Grid::SetColumn(slider, show_mute ? 1 : 2);
     grid.Children().Append(slider);
     percentage.VerticalAlignment(VerticalAlignment::Center);
+    if (show_mute) percentage.MinWidth(38);
     percentage.TextAlignment(TextAlignment::Right);
-    Grid::SetColumn(percentage, 3);
+    Grid::SetColumn(percentage, show_mute ? 2 : 3);
     grid.Children().Append(percentage);
   }
 
   std::uint32_t Position() const { return static_cast<std::uint32_t>(std::lround(slider.Value())); }
+
+  void PaintLink() {
+    device_icon.Glyph(form == VolumeDeviceForm::tablet ? L"\uE70A"
+        : form == VolumeDeviceForm::phone ? L"\uE8EA" : L"\uE772");
+    transport_icon.Glyph(usb ? L"\uE88E"
+        : stability == LinkStability::poor ? L"\uE872"
+        : stability == LinkStability::variable ? L"\uE873" : L"\uE874");
+    usb_quality.Visibility(usb ? Visibility::Visible : Visibility::Collapsed);
+    usb_quality.Glyph(stability == LinkStability::unknown ? L"\uE904"
+        : stability == LinkStability::poor ? L"\uE905"
+        : stability == LinkStability::variable ? L"\uE906" : L"\uE907");
+    const auto high_contrast = winrt::Windows::UI::ViewManagement::AccessibilitySettings().HighContrast();
+    const auto rgb = high_contrast ? GetSysColor(COLOR_WINDOWTEXT)
+        : LinkColor(usb, stability, mute.ActualTheme() == ElementTheme::Dark);
+    transport_icon.Foreground().as<Media::SolidColorBrush>().Color(
+        {255, GetRValue(rgb), GetGValue(rgb), GetBValue(rgb)});
+    muted_slash.Stroke(mute.Foreground());
+  }
 
   void Label() {
     const auto value = Position();
     const auto text = shown ? std::to_wstring(value) + L"%" : std::wstring(L"—");
     if (percentage.Text() != text) percentage.Text(text);
     const auto symbol = shown && value == 0 ? Symbol::Mute : Symbol::Volume;
-    if (speaker.Symbol() != symbol) speaker.Symbol(symbol);
+    if (speaker && speaker.Symbol() != symbol) speaker.Symbol(symbol);
     if (mute) {
+      muted_slash.Visibility(shown && value == 0 ? Visibility::Visible : Visibility::Collapsed);
       const bool chinese = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE;
-      const auto action = name + (value ? (chinese ? L" 静音" : L" mute") : (chinese ? L" 取消静音" : L" unmute"));
-      if (Automation::AutomationProperties::GetName(mute) != action) {
-        Automation::AutomationProperties::SetName(mute, action);
-        ToolTipService::SetToolTip(mute, winrt::box_value(action));
+      const auto quality = stability == LinkStability::stable ? (chinese ? L"稳定" : L"Stable")
+          : stability == LinkStability::variable ? (chinese ? L"波动" : L"Fluctuating")
+          : stability == LinkStability::poor ? (chinese ? L"不稳定" : L"Unstable")
+          : (chinese ? L"评估中" : L"Assessing link");
+      auto description = name + L" · " + quality;
+      if (adjustable) {
+        description += value ? (chinese ? L" · 静音" : L" · Mute")
+                             : (chinese ? L" · 取消静音" : L" · Unmute");
+      }
+      if (Automation::AutomationProperties::GetName(mute) != description) {
+        Automation::AutomationProperties::SetName(mute, description);
+        ToolTipService::SetToolTip(mute, winrt::box_value(description));
+        ToolTipService::SetToolTip(grid, winrt::box_value(description));
       }
     }
   }
@@ -95,9 +174,17 @@ struct VolumeRows::Row : std::enable_shared_from_this<Row> {
   void Set(const VolumeRowValue& entry) {
     if (name != entry.name) {
       name = entry.name;
-      title.Text(name);
-      ToolTipService::SetToolTip(title, winrt::box_value(name));
+      if (title) {
+        title.Text(name);
+        ToolTipService::SetToolTip(title, winrt::box_value(name));
+      }
       Automation::AutomationProperties::SetName(slider, name);
+    }
+    if (mute && (entry.form != form || entry.usb != usb || entry.stability != stability)) {
+      form = entry.form;
+      usb = entry.usb;
+      stability = entry.stability;
+      PaintLink();
     }
     const auto value = entry.percent;
     shown = value;
@@ -167,10 +254,15 @@ struct VolumeRows::Row : std::enable_shared_from_this<Row> {
         }
       });
     });
-    if (mute) mute.Click([weak](auto&&, auto&&) {
-      if (const auto row = weak.lock(); row && row->adjustable && !row->dragging)
-        row->slider.Value(row->Position() ? 0 : row->unmuted);
-    });
+    if (mute) {
+      mute.ActualThemeChanged([weak](auto&&, auto&&) {
+        if (const auto row = weak.lock()) row->PaintLink();
+      });
+      mute.Click([weak](auto&&, auto&&) {
+        if (const auto row = weak.lock(); row && row->adjustable && !row->dragging)
+          row->slider.Value(row->Position() ? 0 : row->unmuted);
+      });
+    }
   }
 };
 

@@ -10,6 +10,8 @@ struct DeviceVolumeState {
   std::uint64_t session;
   unsigned network_number;  // 0 for USB
   ReceiverVolumeState volume;
+  bool preferred;
+  std::optional<LinkTiming> timing;
 };
 
 class SenderHost {
@@ -27,7 +29,7 @@ class SenderHost {
   unsigned connected_count() const;
   std::string pairing_pin() const;
   SenderService& service();
-  std::vector<DeviceVolumeState> SystemVolumes();
+  std::vector<DeviceVolumeState> SystemVolumes(bool sample_timing);
   bool RequestSystemVolume(std::uint64_t session, std::optional<std::uint32_t> percent);
   bool WaitForDebugCompletion(std::chrono::milliseconds timeout);
   void SetConnectionHandler(ConnectionHandler handler) { std::lock_guard lock(mutex_); handler_=std::move(handler); }
