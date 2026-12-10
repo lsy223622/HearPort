@@ -6,10 +6,12 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
 #include "link_presentation.h"
+#include "volume_row_value.h"
 
 enum class MainAction {
   pair, unpair_all, sender, live_test, network_test, music_test, log, reports,
@@ -36,7 +38,7 @@ class MainWindow {
   static HRESULT RunApp(std::function<void()> launched, std::function<void()> finished);
   static void ExitApp();
   explicit MainWindow(std::function<void(MainAction)> action,
-                      std::function<void(bool, bool, std::uint32_t)> volume);
+                      VolumeChange volume);
   ~MainWindow();
   HRESULT Create(std::uint16_t port, bool endpoint, bool auto_start);
   HWND handle() const;
@@ -51,7 +53,7 @@ class MainWindow {
   void SetPairing(const std::wstring& text);
   void SetCertificate(const std::wstring& text);
   void SetDiagnostic(const std::wstring& text);
-  void SetVolume(std::optional<std::uint32_t> value);
+  void SetVolumes(std::span<const VolumeRowValue> values);
   void EnableCapture(bool enabled);
   void SetCapture(int value);
   int capture() const;

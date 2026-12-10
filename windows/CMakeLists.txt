@@ -66,6 +66,7 @@ add_executable(hearport_sender_gui WIN32
   src/gui_main.cpp
   src/main_window.cpp
   src/tray_popup.cpp
+  src/volume_rows.cpp
   src/sender_certificate.cpp
   src/gui_resources.rc
 )

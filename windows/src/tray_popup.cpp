@@ -1,6 +1,7 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include "tray_popup.h"
+#include "volume_rows.h"
 
 #include "winui_runtime.h"
 #include <commctrl.h>
@@ -27,7 +28,6 @@
 #include <winrt/Microsoft.UI.Xaml.Media.h>
 
 #include "connection_logo.h"
-#include "volume_wheel.h"
 
 #include <algorithm>
 #include <chrono>
@@ -44,12 +44,8 @@ using namespace winrt::Microsoft::UI::Composition::SystemBackdrops;
 
 constexpr int kPopupWidth = 352;
 constexpr int kPopupHeight = 116;
-constexpr int kVolumeSpace = 42;
-constexpr int kPopupHeightWithVolume = kPopupHeight + kVolumeSpace;
-constexpr int kVolumeRowHeight = 34;
+constexpr int kMaxVolumeSpace = VolumeRows::row_height * 5 + 8;
 constexpr double kIconWidth = 24;
-constexpr double kThumbDiameter = 18;
-
 
 const wchar_t* Translate(const wchar_t* english, const wchar_t* chinese) {
   return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE ? chinese : english;
@@ -61,9 +57,7 @@ struct TrayPopup::Impl {
   std::function<void()> open_home;
   std::function<void()> open_settings;
   std::function<void()> toggle_sender;
-  std::function<void(std::uint32_t)> preview;
-  std::function<void(std::uint32_t)> commit;
-  std::function<void()> cancel;
+  VolumeChange change_volume;
   WinUiRuntime runtime;
   Dispatching::DispatcherQueue dispatcher{nullptr};
   Dispatching::DispatcherQueueController dispatcher_owner{nullptr};
@@ -96,66 +90,28 @@ struct TrayPopup::Impl {
   Grid content{nullptr};
   StackPanel body{nullptr};
   Border frame{nullptr};
-  Grid volume_row{nullptr};
-  Grid slider_surface{nullptr};
+  std::unique_ptr<VolumeRows> volume_rows;
+  std::vector<VolumeRowValue> pending_volumes;
+  int volume_height = VolumeRows::row_height;
   TextBlock state{nullptr};
   ConnectionLogo connection_logo;
   Border footer{nullptr};
-  TextBlock percent{nullptr};
-  Button mute_button{nullptr};
-  FontIcon speaker{nullptr};
-  std::uint32_t unmuted_volume = 20;
-  int wheel_delta = 0;
   Button open_button{nullptr};
   Button power_button{nullptr};
   TextBlock power_label{nullptr};
-  Slider slider{nullptr};
-  Border slider_fill{nullptr};
-  Border slider_thumb{nullptr};
-  Border slider_track{nullptr};
-  bool updating = false;
-  bool dragging = false;
   bool connected = false;
   bool usb = false;
   unsigned connected_count = 0;
   LinkStability stability = LinkStability::unknown;
   bool running = false;
-  std::optional<std::uint32_t> volume;
-  std::optional<std::uint32_t> pending_value;
   std::shared_ptr<bool> alive = std::make_shared<bool>(true);
-  std::uint32_t drag_start = 0;
   winrt::event_token closing;
   Media::CompositionTarget::Rendered_revoker rendered;
   bool preparing = false;
   bool frame_rendered = false;
   int popup_width = 0;
 
-  std::uint32_t Position() const {
-    return static_cast<std::uint32_t>(std::lround(slider.Value()));
-  }
-
-  void UpdateLabel() const {
-    const auto value = Position();
-    percent.Text(std::to_wstring(value) + L"%");
-    const auto glyph = value ? L"\uE767" : L"\uE74F";
-    if (speaker.Glyph() != glyph) {
-      speaker.Glyph(glyph);
-      const auto label = value ? Translate(L"Mute iPad", L"静音 iPad") :
-                                 Translate(L"Unmute iPad", L"取消 iPad 静音");
-      Automation::AutomationProperties::SetName(mute_button, label);
-      ToolTipService::SetToolTip(mute_button, winrt::box_value(label));
-    }
-    const double travel = std::max(0.0, slider_surface.ActualWidth() - kThumbDiameter);
-    slider_track.Width(travel);
-    const double filled = travel * slider.Value() / 100;
-    slider_fill.Width(filled);
-    Canvas::SetLeft(slider_thumb, filled);
-  }
-
-  void CancelDrag() {
-    if (!std::exchange(dragging, false)) return;
-    cancel();
-  }
+  int VolumeSpace() const { return volume_height + 8; }
 
   void Hide() {
     preparing = false;
@@ -165,7 +121,7 @@ struct TrayPopup::Impl {
       entrance_timer.Stop();
       volume_timer.Stop();
       app_window.Hide();
-      CancelDrag();
+      volume_rows->CancelDrags();
     }
   }
 
@@ -187,7 +143,7 @@ struct TrayPopup::Impl {
     POINT cursor{};
     RECT rect{};
     if ((foreground && !HasForeground(foreground) && foreground != opening_foreground) ||
-        (pressed && !dragging && GetCursorPos(&cursor) &&
+        (pressed && !volume_rows->IsDragging() && GetCursorPos(&cursor) &&
          GetWindowRect(hwnd, &rect) &&
          (!PtInRect(&rect, cursor) || cursor.y < rect.top + frame_top_inset))) {
       Hide();
@@ -275,24 +231,24 @@ struct TrayPopup::Impl {
 
   void SetVolumeProgress(double progress) {
     volume_progress = progress;
-    const auto height = kVolumeSpace * progress;
+    const auto height = VolumeSpace() * progress;
     volume_slot.Height(height);
     volume_clip.Rect({0, 0, static_cast<float>(volume_slot.ActualWidth()),
                       static_cast<float>(height)});
-    const float offset = static_cast<float>(height - kVolumeRowHeight);
+    const float offset = static_cast<float>(height - volume_height);
     const bool animating = progress > 0 && progress < 1;
     // Keep the source opaque for the visual surface, but outside the slot's
     // clip while its masked copy is on screen.
     volume_source.Translation({animating ? static_cast<float>(kPopupWidth) : 0,
                                offset, 0});
     volume_mask_host.Translation({0, offset, 0});
-    volume_row.IsHitTestVisible(volume_target && !animating);
+    volume_rows->view().IsHitTestVisible(volume_target && !animating);
     volume_slot.Visibility(progress > 0 ? Visibility::Visible : Visibility::Collapsed);
     masked_volume.Opacity(animating ? static_cast<float>(progress) : 0);
     if (animating) {
-      const auto edge = std::clamp(-offset / kVolumeRowHeight, 0.0f, 1.0f);
+      const auto edge = std::clamp(-offset / volume_height, 0.0f, 1.0f);
       feather_start.Offset(edge);
-      feather_end.Offset(std::min(edge + 6.0f / kVolumeRowHeight, 1.0f));
+      feather_end.Offset(std::min(edge + 6.0f / volume_height, 1.0f));
     }
   }
 
@@ -305,7 +261,7 @@ struct TrayPopup::Impl {
   void ResizeForVolume(bool animate = false) {
     if (frame_margins_supported) {
       const double scale = static_cast<double>(popup_width) / kPopupWidth;
-      const auto top = static_cast<short>(std::lround(kVolumeSpace * (1 - volume_progress) * scale));
+      const auto top = static_cast<short>(std::lround((kMaxVolumeSpace - VolumeSpace() * volume_progress) * scale));
       body.Translation({0, static_cast<float>(top / scale), 0});
       // The native edge updates before WinUI presents translations made in
       // this tick. Advance it to the inset submitted on the previous tick.
@@ -315,7 +271,7 @@ struct TrayPopup::Impl {
       return;
     }
     const int height = static_cast<int>(std::lround(
-        (kPopupHeight + kVolumeSpace * volume_progress) * popup_width / kPopupWidth));
+        (kPopupHeight + VolumeSpace() * volume_progress) * popup_width / kPopupWidth));
     if (app_window.Size().Height == height) return;
     SetWindowPos(hwnd, nullptr, entrance_x, popup_bottom - height, popup_width, height,
                  SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
@@ -340,8 +296,6 @@ struct TrayPopup::Impl {
   void SetVolumeVisible(bool show) {
     if (volume_target == show) return;
     volume_target = show;
-    mute_button.IsEnabled(show);
-    slider.IsEnabled(show);
     if (!app_window.IsVisible() || preparing ||
         !winrt::Windows::UI::ViewManagement::UISettings().AnimationsEnabled()) {
       SetVolumeProgress(show ? 1 : 0);
@@ -356,7 +310,7 @@ struct TrayPopup::Impl {
     // Render the live row through an alpha mask only while it crosses the
     // header boundary. The acrylic background is never used as a cover.
     using Hosting::ElementCompositionPreview;
-    const auto visual = ElementCompositionPreview::GetElementVisual(volume_row);
+    const auto visual = ElementCompositionPreview::GetElementVisual(volume_rows->view());
     const auto compositor = visual.Compositor();
     volume_surface = compositor.CreateVisualSurface();
     volume_surface.SourceVisual(visual);
@@ -374,7 +328,7 @@ struct TrayPopup::Impl {
     masked_volume.Brush(mask);
     masked_volume.Opacity(0);
     ElementCompositionPreview::SetElementChildVisual(volume_mask_host, masked_volume);
-    volume_row.SizeChanged([this](auto&&, const SizeChangedEventArgs& args) {
+    volume_rows->view().SizeChanged([this](auto&&, const SizeChangedEventArgs& args) {
       const winrt::Windows::Foundation::Numerics::float2 size{
           args.NewSize().Width, args.NewSize().Height};
       volume_surface.SourceSize(size);
@@ -403,20 +357,11 @@ struct TrayPopup::Impl {
       const auto rgb = GetSysColor(index);
       return Color{255, GetRValue(rgb), GetGValue(rgb), GetBValue(rgb)};
     };
-    const auto accent = winrt::Windows::UI::ViewManagement::UISettings().GetColorValue(
-        dark ? winrt::Windows::UI::ViewManagement::UIColorType::AccentLight2
-             : winrt::Windows::UI::ViewManagement::UIColorType::AccentDark1);
     if (!frame_margins_supported) {
       frame.BorderBrush(SolidColorBrush(high_contrast ? system_color(COLOR_WINDOWTEXT)
           : dark ? Color{48, 255, 255, 255} : Color{42, 0, 0, 0}));
     }
     footer.Background(SolidColorBrush(dark ? Color{33, 0, 0, 0} : Color{27, 255, 255, 255}));
-    slider_track.Background(SolidColorBrush(high_contrast ? system_color(COLOR_WINDOWTEXT)
-        : dark ? Color{255, 157, 157, 157} : Color{255, 122, 122, 122}));
-    slider_fill.Background(SolidColorBrush(high_contrast ? system_color(COLOR_HIGHLIGHT) : accent));
-    slider_thumb.Background(slider_fill.Background());
-    slider_thumb.BorderBrush(SolidColorBrush(high_contrast ? system_color(COLOR_WINDOW)
-        : dark ? Color{255, 67, 67, 67} : Color{255, 234, 234, 234}));
   }
 
   void Create() {
@@ -523,91 +468,19 @@ struct TrayPopup::Impl {
     body.Children().Append(header_row);
     content.Children().Append(body);
 
-    volume_row = Grid();
-    volume_row.ColumnSpacing(8);
-    for (const GridLength width : {GridLength{kIconWidth, GridUnitType::Pixel},
-                                   GridLength{1, GridUnitType::Star},
-                                   GridLength{1, GridUnitType::Auto}}) {
-      ColumnDefinition column;
-      column.Width(width);
-      volume_row.ColumnDefinitions().Append(column);
-    }
-    volume_row.Height(kVolumeRowHeight);
-    speaker = FontIcon();
-    speaker.FontSize(17);
-    speaker.VerticalAlignment(VerticalAlignment::Center);
-    percent = TextBlock();
-    percent.MinWidth(46);
-    percent.Padding({0, 0, 2, 0});
-    percent.TextAlignment(TextAlignment::Right);
-    percent.VerticalAlignment(VerticalAlignment::Center);
-    slider = Slider();
-
-    slider.Minimum(0);
-    slider.Maximum(100);
-    slider.StepFrequency(1);
-    slider.IsThumbToolTipEnabled(false);
-    Automation::AutomationProperties::SetName(slider, Translate(L"iPad volume", L"iPad 音量"));
-    slider_surface = Grid();
-    slider_surface.Height(32);
-    slider_surface.Background(Media::SolidColorBrush(winrt::Windows::UI::Color{}));
-    EnableVolumeWheel(slider_surface, slider, wheel_delta, dragging);
-    Canvas slider_art;
-    slider_art.IsHitTestVisible(false);
-    slider_track = Border();
-
-    slider_track.Height(4);
-    slider_track.CornerRadius({2, 2, 2, 2});
-    Canvas::SetLeft(slider_track, kThumbDiameter / 2);
-    Canvas::SetTop(slider_track, 14);
-    slider_fill = Border();
-    slider_fill.Height(4);
-    slider_fill.CornerRadius({2, 2, 2, 2});
-    Canvas::SetLeft(slider_fill, kThumbDiameter / 2);
-    Canvas::SetTop(slider_fill, 14);
-    slider_thumb = Border();
-    slider_thumb.Width(kThumbDiameter);
-    slider_thumb.Height(kThumbDiameter);
-    slider_thumb.CornerRadius({9, 9, 9, 9});
-    slider_thumb.BorderThickness({4, 4, 4, 4});
-    Canvas::SetTop(slider_thumb, 7);
-    slider_art.Children().Append(slider_track);
-    slider_art.Children().Append(slider_fill);
-    slider_art.Children().Append(slider_thumb);
-    slider.Opacity(0);
-    slider.GotFocus([this](auto&&, auto&&) { slider_thumb.BorderThickness({3, 3, 3, 3}); });
-    slider.LostFocus([this](auto&&, auto&&) { slider_thumb.BorderThickness({4, 4, 4, 4}); });
-    slider_surface.Children().Append(slider);
-    slider_surface.Children().Append(slider_art);
-    mute_button = Button();
-    mute_button.Content(speaker);
-    mute_button.Width(kIconWidth);
-    mute_button.Height(kVolumeRowHeight);
-    mute_button.Padding({0, 0, 0, 0});
-    mute_button.BorderThickness({0, 0, 0, 0});
-    mute_button.Background(Media::SolidColorBrush(winrt::Windows::UI::Color{}));
-    mute_button.Click([this](auto&&, auto&&) {
-      if (!volume || dragging) return;
-      slider.Value(Position() ? 0 : unmuted_volume);
-    });
-    volume_row.Children().Append(mute_button);
-    slider_surface.SizeChanged([this](auto&&, auto&&) { UpdateLabel(); });
-    Grid::SetColumn(slider_surface, 1);
-    Grid::SetColumn(percent, 2);
-    volume_row.Children().Append(slider_surface);
-    volume_row.Children().Append(percent);
+    volume_rows = std::make_unique<VolumeRows>(change_volume, true);
     volume_slot = Grid();
     volume_slot.Height(0);
     volume_slot.Visibility(Visibility::Collapsed);
     volume_clip = Media::RectangleGeometry();
     volume_slot.Clip(volume_clip);
     volume_source = Grid();
-    volume_source.Height(kVolumeRowHeight);
+    volume_source.Height(volume_height);
     volume_source.VerticalAlignment(VerticalAlignment::Top);
-    volume_source.Children().Append(volume_row);
+    volume_source.Children().Append(volume_rows->view());
     volume_slot.Children().Append(volume_source);
     volume_mask_host = Grid();
-    volume_mask_host.Height(kVolumeRowHeight);
+    volume_mask_host.Height(volume_height);
     volume_mask_host.VerticalAlignment(VerticalAlignment::Top);
     volume_mask_host.IsHitTestVisible(false);
     volume_slot.Children().Append(volume_mask_host);
@@ -616,10 +489,6 @@ struct TrayPopup::Impl {
     footer = Border();
     footer.Padding({18, 10, 14, 10});
     Grid footer_row;
-    TextBlock caption;
-    caption.Text(Translate(L"Adjust iPad volume", L"调节 iPad 音量"));
-    caption.VerticalAlignment(VerticalAlignment::Center);
-    footer_row.Children().Append(caption);
     StackPanel navigation;
     navigation.Orientation(Orientation::Horizontal);
     navigation.HorizontalAlignment(HorizontalAlignment::Right);
@@ -646,42 +515,6 @@ struct TrayPopup::Impl {
     Grid::SetRow(footer, 1);
     content.Children().Append(footer);
 
-    slider.AddHandler(UIElement::PointerPressedEvent(), winrt::box_value(PointerEventHandler(
-        [this](auto&&, const PointerRoutedEventArgs& args) {
-          const auto point = args.GetCurrentPoint(slider);
-          if (point.PointerDeviceType() == winrt::Microsoft::UI::Input::PointerDeviceType::Mouse &&
-              !point.Properties().IsLeftButtonPressed()) return;
-          dragging = true;
-          drag_start = volume.value_or(Position());
-          pending_value.reset();
-          preview(Position());
-        })), true);
-    slider.AddHandler(UIElement::PointerReleasedEvent(), winrt::box_value(PointerEventHandler(
-        [this](auto&&, auto&&) {
-          if (!std::exchange(dragging, false)) return;
-          const auto value = Position();
-          if (value) unmuted_volume = value;
-          if (value != drag_start) commit(value);
-          else cancel();
-        })), true);
-    slider.PointerCanceled([this](auto&&, auto&&) { CancelDrag(); });
-    slider.ValueChanged([this](auto&&, auto&&) {
-      UpdateLabel();
-      if (updating) return;
-      if (!dragging && Position()) unmuted_volume = Position();
-      if (dragging) {
-        preview(Position());
-        return;
-      }
-      const bool queued = pending_value.has_value();
-      pending_value = Position();
-      if (!queued) {
-        dispatcher.TryEnqueue([this, alive = alive] {
-          if (!*alive) return;
-          if (const auto value = std::exchange(pending_value, std::nullopt)) commit(*value);
-        });
-      }
-    });
     content.AddHandler(UIElement::KeyDownEvent(), winrt::box_value(KeyEventHandler(
         [this](auto&&, const KeyRoutedEventArgs& args) {
           if (args.Key() != winrt::Windows::System::VirtualKey::Escape) return;
@@ -708,10 +541,9 @@ struct TrayPopup::Impl {
 };
 
 TrayPopup::TrayPopup(std::function<void()> open_home, std::function<void()> open_settings,
-                     std::function<void()> toggle_sender,
-                     std::function<void(std::uint32_t)> preview,
-                     std::function<void(std::uint32_t)> commit, std::function<void()> cancel)
-    : impl_(new Impl{std::move(open_home), std::move(open_settings), std::move(toggle_sender), std::move(preview), std::move(commit), std::move(cancel)}) {}
+                     std::function<void()> toggle_sender, VolumeChange change_volume)
+    : impl_(new Impl{std::move(open_home), std::move(open_settings),
+                     std::move(toggle_sender), std::move(change_volume)}) {}
 
 TrayPopup::~TrayPopup() {
   *impl_->alive = false;
@@ -731,7 +563,8 @@ HRESULT TrayPopup::Show(const RECT& anchor) {
   if (!impl_->window) {
     try {
       impl_->Create();
-      Update(impl_->connected, impl_->usb, impl_->stability, impl_->running, impl_->volume, impl_->connected_count);
+      const auto volumes = std::move(impl_->pending_volumes);
+      Update(impl_->connected, impl_->usb, impl_->stability, impl_->running, volumes, impl_->connected_count);
       impl_->UpdateLink();
     } catch (const winrt::hresult_error& error) {
       OutputDebugStringW(error.message().c_str());
@@ -747,10 +580,10 @@ HRESULT TrayPopup::Show(const RECT& anchor) {
   const auto scale = [dpi](int size) { return MulDiv(size, dpi, 96); };
   const int width = scale(kPopupWidth);
   impl_->SetVolumeProgress(impl_->volume_target ? 1 : 0);
-  const int height = scale(impl_->volume_target ? kPopupHeightWithVolume : kPopupHeight);
+  const int height = scale(kPopupHeight + (impl_->volume_target ? impl_->VolumeSpace() : 0));
   const auto& work = monitor_info.rcWork;
   const int x = std::clamp<int>(anchor.right - width, work.left, std::max<int>(work.left, work.right - width));
-  const int expanded_height = scale(kPopupHeightWithVolume);
+  const int expanded_height = scale(kPopupHeight + kMaxVolumeSpace);
   const int above_bottom = anchor.top - scale(8);
   const bool opens_above = above_bottom - expanded_height >= work.top;
   const int preferred_bottom = opens_above ? above_bottom : anchor.bottom + scale(8) + height;
@@ -795,20 +628,27 @@ void TrayPopup::Hide() { impl_->Hide(); }
 
 bool TrayPopup::visible() const { return impl_->preparing || (impl_->app_window && impl_->app_window.IsVisible()); }
 
-void TrayPopup::Update(bool connected, bool usb, LinkStability stability, bool running, std::optional<std::uint32_t> volume, unsigned connected_count) {
+void TrayPopup::Update(bool connected, bool usb, LinkStability stability, bool running, std::span<const VolumeRowValue> volumes, unsigned connected_count) {
   const bool link_changed = impl_->running != running || impl_->connected != connected || impl_->usb != usb || impl_->stability != stability || impl_->connected_count != connected_count;
-  if (impl_->connected && !connected) impl_->unmuted_volume = 20;
   impl_->connected = connected;
   impl_->usb = usb;
   impl_->stability = stability;
   impl_->connected_count = connected_count;
   impl_->running = running;
-  impl_->volume = volume;
-  if (!impl_->window) return;
-  if (!volume) {
-    impl_->dragging = false;
-    impl_->pending_value.reset();
-    impl_->wheel_delta = 0;
+  if (!impl_->window) {
+    impl_->pending_volumes.assign(volumes.begin(), volumes.end());
+    return;
+  }
+  impl_->volume_rows->Set(volumes);
+  if (!volumes.empty()) {
+    const auto height = static_cast<int>(volumes.size()) * VolumeRows::row_height;
+    if (height != impl_->volume_height) {
+      impl_->volume_height = height;
+      impl_->volume_source.Height(height);
+      impl_->volume_mask_host.Height(height);
+      impl_->SetVolumeProgress(impl_->volume_progress);
+      if (visible() && impl_->popup_width > 0) impl_->ResizeForVolume();
+    }
   }
   const auto command = running ? Translate(L"Stop", L"停止") : Translate(L"Start", L"启动");
   if (impl_->power_label.Text() != command) {
@@ -821,12 +661,5 @@ void TrayPopup::Update(bool connected, bool usb, LinkStability stability, bool r
                                : Translate(L"HearPort not connected", L"HearPort 未连接"));
   if (impl_->state.Text() != title) impl_->state.Text(title);
   if (link_changed) impl_->UpdateLink();
-  impl_->SetVolumeVisible(volume.has_value());
-  if (volume && *volume && !impl_->dragging) impl_->unmuted_volume = *volume;
-  if (volume && !impl_->dragging && impl_->Position() != *volume) {
-    impl_->updating = true;
-    impl_->slider.Value(*volume);
-    impl_->updating = false;
-  }
-  if (volume) impl_->UpdateLabel();
+  impl_->SetVolumeVisible(!volumes.empty());
 }

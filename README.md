@@ -134,7 +134,7 @@ HearPort turns your iPad into a low-latency wireless or wired audio output for y
 
 ## Everyday Usage
 
-- **Windows Tray Controls**: Left-click the tray icon for connection status, sender controls, and a live iPad volume slider (scroll over the slider to step by 5%, or click the speaker icon to mute). Double-click to open **Overview**, or right-click for **Open HearPort** / **Exit**.
+- **Windows Volume Controls**: The tray popup and the main window's **Overview** show a separate volume slider for each connected receiver. Scroll over a slider to adjust that device by 5%, or click its speaker button in the tray popup to toggle mute. Double-click the tray icon to open **Overview**, or right-click for **Open HearPort** / **Exit**.
 - **Auto-Tuning Your Wi-Fi**: Long-press an available PC on the iPad home screen to start **Automatic test and recommendations** (unpaired PCs prompt for a PIN first). Pick **Low latency**, **Balanced**, or **Stability first**. HearPort pauses playback, benchmarks random traffic across Datagram and Reliable QUIC in ABBA order, verifies the winning profile, applies it to **Network audio** only, and reconnects automatically.
 - **Unpairing**: Long-press a PC on iPad to forget it, or click **Unpair iPad** on Windows **Overview** *(in `main` builds: **Settings → Clear all pairings**)*. Both delete local credentials and send a best-effort authenticated unpair notice if connected. Explicit authentication rejections pause automatic retries without deleting saved credentials; ordinary network timeouts preserve them.
 - **Keep Screen Awake**: Enabling **Keep screen awake** on iPad keeps the display on while HearPort is in the foreground; automated network tests also keep the screen awake while running.

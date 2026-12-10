@@ -1,6 +1,7 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include "main_window.h"
+#include "volume_rows.h"
 #include "winui_runtime.h"
 #include <commctrl.h>
 #include <dwmapi.h>
@@ -27,7 +28,6 @@
 #include <winrt/Microsoft.UI.Xaml.Media.h>
 
 #include "connection_logo.h"
-#include "volume_wheel.h"
 
 #include <array>
 #include <algorithm>
@@ -130,7 +130,7 @@ StackPanel Row(double gap = 8) {
 
 struct MainWindow::Impl {
   std::function<void(MainAction)> action;
-  std::function<void(bool, bool, std::uint32_t)> change_volume;
+  VolumeChange change_volume;
   Dispatching::DispatcherQueue dispatcher{nullptr};
   Window window{nullptr};
   HWND hwnd = nullptr;
@@ -141,17 +141,15 @@ struct MainWindow::Impl {
   std::array<NavigationViewItem, 3> destinations{nullptr, nullptr, nullptr};
   std::array<StackPanel, 3> pages{nullptr, nullptr, nullptr};
   TextBlock status{nullptr}, detail{nullptr}, computer{nullptr}, audio{nullptr}, port_status{nullptr};
-  TextBlock pairing{nullptr}, certificate{nullptr}, diagnostic{nullptr}, percentage{nullptr};
+  TextBlock pairing{nullptr}, certificate{nullptr}, diagnostic{nullptr};
   Button sender{nullptr}, pair{nullptr}, unpair_all{nullptr}, hide{nullptr};
-  Grid volume_row{nullptr};
+  std::unique_ptr<VolumeRows> volume_rows;
   Border volume_card{nullptr};
   ConnectionLogo connection_logo;
   unsigned logo_count = 0;
   bool logo_running = false;
   bool logo_connected = false, logo_usb = false;
   LinkStability logo_stability = LinkStability::unknown;
-  Slider volume{nullptr};
-  int wheel_delta = 0;
   ComboBox capture_source{nullptr};
   TextBox pcm_rate{nullptr}, pcm_bits{nullptr};
   TextBlock port{nullptr};
@@ -159,11 +157,6 @@ struct MainWindow::Impl {
   bool updating_capture = false;
   bool updating_startup = false;
   bool updating_multiple = false;
-  bool updating_volume = false;
-  bool dragging = false;
-  std::uint32_t drag_start = 0;
-  std::uint32_t shown_volume = 0;
-  std::optional<std::uint32_t> pending_volume;
   std::shared_ptr<bool> alive = std::make_shared<bool>(true);
   int current_page = 0;
   COLORREF native_background = GetSysColor(COLOR_WINDOW);
@@ -297,48 +290,6 @@ struct MainWindow::Impl {
     return path;
   }
 
-  std::uint32_t Position() const {
-    return static_cast<std::uint32_t>(std::lround(volume.Value()));
-  }
-
-  void VolumeInput() {
-    using Xaml::Input::PointerEventHandler;
-    EnableVolumeWheel(volume, volume, wheel_delta, dragging);
-    volume.AddHandler(UIElement::PointerPressedEvent(), winrt::box_value(PointerEventHandler(
-        [this](auto&&, auto&&) {
-          dragging = true;
-          drag_start = shown_volume;
-          pending_volume.reset();
-          change_volume(true, false, Position());
-        })), true);
-    volume.AddHandler(UIElement::PointerReleasedEvent(), winrt::box_value(PointerEventHandler(
-        [this](auto&&, auto&&) {
-          if (!std::exchange(dragging, false)) return;
-          change_volume(false, Position() != drag_start, Position());
-        })), true);
-    volume.PointerCanceled([this](auto&&, auto&&) {
-      if (std::exchange(dragging, false)) change_volume(false, false, Position());
-    });
-    volume.ValueChanged([this](auto&&, auto&&) {
-      if (updating_volume) return;
-      SetText(percentage, std::to_wstring(Position()) + L"%");
-      if (dragging) {
-        change_volume(true, false, Position());
-      } else {
-        const bool queued = pending_volume.has_value();
-        pending_volume = Position();
-        if (!queued) {
-          dispatcher.TryEnqueue([this, alive = alive] {
-            if (!*alive) return;
-            if (const auto value = std::exchange(pending_volume, std::nullopt)) {
-              if (*value != shown_volume) change_volume(false, true, *value);
-            }
-          });
-        }
-      }
-    });
-  }
-
   void UpdateLogo() {
     using winrt::Windows::UI::Color;
     const auto high_contrast = winrt::Windows::UI::ViewManagement::AccessibilitySettings().HighContrast();
@@ -414,33 +365,12 @@ struct MainWindow::Impl {
     pair = Command(Tr(L"Pair device", L"配对设备"), MainAction::pair);
     SettingRow(devices, Symbol::CellPhone, Tr(L"Devices", L"设备"), pair, pairing);
 
-    volume_row = Columns({{24, GridUnitType::Pixel}, {1, GridUnitType::Auto},
-                          {1, GridUnitType::Star}, {48, GridUnitType::Pixel}});
-    SymbolIcon volume_icon(Symbol::Volume);
-    volume_icon.VerticalAlignment(VerticalAlignment::Center);
-    volume_row.Children().Append(volume_icon);
-    auto volume_title = Label(Tr(L"iPad volume", L"iPad 音量"), 14, true);
-    volume_title.VerticalAlignment(VerticalAlignment::Center);
-    Grid::SetColumn(volume_title, 1);
-    volume_row.Children().Append(volume_title);
-    volume = Slider();
-    volume.Maximum(100);
-    volume.StepFrequency(1);
-    volume.IsThumbToolTipEnabled(false);
-    volume.VerticalAlignment(VerticalAlignment::Center);
-    Automation::AutomationProperties::SetName(volume, volume_title.Text());
-    Grid::SetColumn(volume, 2);
-    volume_row.Children().Append(volume);
-    percentage = Label();
-    percentage.VerticalAlignment(VerticalAlignment::Center);
-    Grid::SetColumn(percentage, 3);
-    volume_row.Children().Append(percentage);
+    volume_rows = std::make_unique<VolumeRows>(change_volume, false);
     volume_card = Surface();
     volume_card.Padding({16, 8, 16, 8});
-    volume_card.Child(volume_row);
+    volume_card.Child(volume_rows->view());
     volume_card.Visibility(Visibility::Collapsed);
     devices.Children().Append(volume_card);
-    VolumeInput();
     pages[0].Children().Append(devices);
 
     auto info = Column(5);
@@ -690,7 +620,7 @@ HRESULT MainWindow::RunApp(std::function<void()> launched, std::function<void()>
 void MainWindow::ExitApp() { Application::Current().Exit(); }
 
 MainWindow::MainWindow(std::function<void(MainAction)> action,
-                       std::function<void(bool, bool, std::uint32_t)> volume)
+                       VolumeChange volume)
     : impl_(new Impl{std::move(action), std::move(volume)}) {}
 MainWindow::~MainWindow() {
   *impl_->alive = false;
@@ -746,21 +676,9 @@ void MainWindow::SetActions(bool running, bool sender_enabled, bool paired, bool
 void MainWindow::SetPairing(const std::wstring& text) { SetText(impl_->pairing, text); }
 void MainWindow::SetCertificate(const std::wstring& text) { SetText(impl_->certificate, text); }
 void MainWindow::SetDiagnostic(const std::wstring& text) { SetText(impl_->diagnostic, text); }
-void MainWindow::SetVolume(std::optional<std::uint32_t> value) {
-  impl_->volume_card.Visibility(value ? Visibility::Visible : Visibility::Collapsed);
-  if (!value) {
-    impl_->dragging = false;
-    impl_->wheel_delta = 0;
-    impl_->pending_volume.reset();
-    return;
-  }
-  impl_->shown_volume = *value;
-  if (impl_->dragging) return;
-  SetText(impl_->percentage, std::to_wstring(*value) + L"%");
-  if (impl_->Position() == *value) return;
-  impl_->updating_volume = true;
-  impl_->volume.Value(*value);
-  impl_->updating_volume = false;
+void MainWindow::SetVolumes(std::span<const VolumeRowValue> values) {
+  impl_->volume_rows->Set(values);
+  impl_->volume_card.Visibility(values.empty() ? Visibility::Collapsed : Visibility::Visible);
 }
 void MainWindow::EnableCapture(bool enabled) {
   impl_->capture_source.IsEnabled(enabled);

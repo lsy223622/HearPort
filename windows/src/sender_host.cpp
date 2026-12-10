@@ -24,7 +24,9 @@ SenderHost::SenderHost(QuicServerOptions options,std::filesystem::path root)
     services_[i]->SetActivationHandler([this,i] { return Activate(i); });
     if(i==kUsbSlot) services_[i]->SetBudgetHandler([this](std::uint32_t ms) { tunnel_.SetMaximumLatency(std::chrono::milliseconds(ms)); });
     if(i>kUsbSlot) services_[0]->quic_server().AddReceiverSlot(services_[i]->quic_server());
-    authentications_[i]->SetConnectionHandler([this,i](bool connected,bool reliable) { Connected(i,connected,reliable); });
+    authentications_[i]->SetConnectionHandler([this,i](bool connected,bool reliable,std::uint64_t session) {
+      Connected(i,connected,reliable,session);
+    });
   }
 }
 SenderHost::~SenderHost() { Stop(); }
@@ -88,12 +90,13 @@ bool SenderHost::Activate(unsigned index) {
   for(auto id:displaced) services_[id-1]->SuspendForHandover();
   return true;
 }
-void SenderHost::Connected(unsigned index,bool connected,bool reliable) {
+void SenderHost::Connected(unsigned index,bool connected,bool reliable,std::uint64_t session) {
   {
     std::lock_guard lock(mutex_);
     if(!selection_.Contains(index+1)) return;
     ready_[index]=connected;
     reliable_[index]=reliable;
+    volume_sessions_[index]=connected ? session : 0;
     if(!connected) selection_.Closed(index+1);
     if(auto id=selection_.active()) last_=static_cast<unsigned>(*id-1);
   }
@@ -149,18 +152,33 @@ bool SenderHost::RemovePairing() {
 }
 std::string SenderHost::pairing_pin() const { return authentications_[0]->pairing_pin(); }
 SenderService& SenderHost::service() { std::lock_guard lock(mutex_); return *services_[last_]; }
-SenderAuthentication* SenderHost::ActiveAuthentication() {
-  std::lock_guard lock(mutex_);
-  const auto active = selection_.active();
-  return active && !stopping_ ? authentications_[*active - 1].get() : nullptr;
+std::vector<DeviceVolumeState> SenderHost::SystemVolumes() {
+  std::array<std::uint64_t, kReceiverSlots> sessions{};
+  {
+    std::lock_guard lock(mutex_);
+    if (stopping_) return {};
+    for (unsigned i = 0; i < kReceiverSlots; ++i)
+      if (ready_[i]) sessions[i] = volume_sessions_[i];
+  }
+  std::vector<DeviceVolumeState> result;
+  for (unsigned i = 0; i < kReceiverSlots; ++i) {
+    if (!sessions[i]) continue;
+    if (const auto volume = authentications_[i]->SystemVolume(sessions[i])) {
+      result.push_back({sessions[i], i == kUsbSlot ? 0 : i + (i < kUsbSlot ? 1 : 0), *volume});
+    }
+  }
+  return result;
 }
-SystemVolumeState SenderHost::SystemVolume() {
-  auto* authentication = ActiveAuthentication();
-  return authentication ? authentication->SystemVolume() : SystemVolumeState{};
-}
-bool SenderHost::RequestSystemVolume(std::optional<std::uint32_t> percent) {
-  auto* authentication = ActiveAuthentication();
-  return authentication && authentication->RequestSystemVolume(percent);
+bool SenderHost::RequestSystemVolume(std::uint64_t session, std::optional<std::uint32_t> percent) {
+  unsigned index = kReceiverSlots;
+  {
+    std::lock_guard lock(mutex_);
+    if (!session || stopping_) return false;
+    const auto found = std::ranges::find(volume_sessions_, session);
+    index = static_cast<unsigned>(found - volume_sessions_.begin());
+    if (index == kReceiverSlots || !ready_[index]) return false;
+  }
+  return authentications_[index]->RequestSystemVolume(session, percent);
 }
 bool SenderHost::WaitForDebugCompletion(std::chrono::milliseconds timeout) {
   const auto until=std::chrono::steady_clock::now()+timeout;

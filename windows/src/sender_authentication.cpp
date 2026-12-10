@@ -1,5 +1,7 @@
 #include "hearport/windows/sender_authentication.h"
 
+#include <atomic>
+
 #include <algorithm>
 #include <charconv>
 #include <limits>
@@ -9,6 +11,7 @@
 
 namespace hearport::windows {
 namespace {
+std::atomic<std::uint64_t> next_volume_session{1};
 
 template <std::size_t N>
 std::span<const std::byte> Span(const std::array<std::byte, N>& value) {
@@ -61,7 +64,7 @@ std::string SenderAuthentication::pairing_pin() const {
 }
 
 void SenderAuthentication::SetConnectionHandler(
-    std::function<void(bool, bool)> handler) {
+    std::function<void(bool, bool, std::uint64_t)> handler) {
   std::lock_guard lock(mutex_);
   connection_handler_ = std::move(handler);
 }
@@ -114,14 +117,16 @@ bool SenderAuthentication::CanControlSystemVolume() const {
          !service_.music_test() && !service_.environment_calibration();
 }
 
-SystemVolumeState SenderAuthentication::SystemVolume() {
+std::optional<SystemVolumeState> SenderAuthentication::SystemVolume(std::uint64_t session) {
   std::lock_guard lock(mutex_);
+  if (!session || session != volume_session_) return std::nullopt;
   return CanControlSystemVolume() ? SystemVolumeState{system_volume_, volume_adjusting_}
                                   : SystemVolumeState{};
 }
 
-bool SenderAuthentication::RequestSystemVolume(std::optional<std::uint32_t> percent) {
+bool SenderAuthentication::RequestSystemVolume(std::uint64_t session, std::optional<std::uint32_t> percent) {
   std::lock_guard lock(mutex_);
+  if (!session || session != volume_session_) return false;
   if (!CanControlSystemVolume() || (percent && *percent > 100)) return false;
   const auto now = std::chrono::steady_clock::now();
   if (!percent && now - volume_requested_at_ < std::chrono::seconds(2)) return false;
@@ -479,7 +484,7 @@ bool SenderAuthentication::HandleControlPayload(
     case wire::ControlMessageType::system_volume_report:
       if (CanControlSystemVolume() && volume_request_pending_ &&
           envelope->request_id == volume_request_id_) {
-        if (envelope->volume_percent) system_volume_ = envelope->volume_percent;
+        system_volume_ = envelope->volume_percent;
         volume_request_pending_ = false;
         volume_adjusting_ = false;
       }
@@ -591,7 +596,8 @@ bool SenderAuthentication::HandleControlPayload(
       flow_ = flow_ == Flow::debug_stream_ack
                   ? Flow::debug_stream_active
                   : Flow::idle;
-      if (connection_handler_) connection_handler_(true, peer_wants_reliable_);
+      if (!volume_session_) volume_session_ = next_volume_session.fetch_add(1, std::memory_order_relaxed);
+      if (connection_handler_) connection_handler_(true, peer_wants_reliable_, volume_session_);
       return true;
     case wire::ControlMessageType::audio_progress:
       if ((!peer_wants_reliable_ && !service_.network_probe() && !service_.music_test()) || !authenticated_) {
@@ -630,7 +636,8 @@ void SenderAuthentication::OnCaptureReset() {
 
 void SenderAuthentication::Reset() noexcept {
   std::lock_guard lock(mutex_);
-  if (authenticated_ && connection_handler_) connection_handler_(false, false);
+  if (authenticated_ && connection_handler_) connection_handler_(false, false, volume_session_);
+  volume_session_ = 0;
   if (report_upload_active_) {
     report_store_.Abort(report_upload_session_id_);
   }

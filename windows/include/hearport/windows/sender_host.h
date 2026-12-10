@@ -1,10 +1,17 @@
 #pragma once
 #include <array>
+#include <vector>
 #include "hearport/windows/sender_authentication.h"
 #include "hearport/windows/connection_selection.h"
 #include "hearport/windows/usb_tunnel.h"
 #include "hearport/windows/service_discovery.h"
 namespace hearport::windows {
+struct DeviceVolumeState {
+  std::uint64_t session;
+  unsigned network_number;  // 0 for USB
+  SystemVolumeState volume;
+};
+
 class SenderHost {
  public:
   using ConnectionHandler=std::function<void(bool,bool,PhysicalPath)>;
@@ -20,23 +27,23 @@ class SenderHost {
   unsigned connected_count() const;
   std::string pairing_pin() const;
   SenderService& service();
-  SystemVolumeState SystemVolume();
-  bool RequestSystemVolume(std::optional<std::uint32_t> percent);
+  std::vector<DeviceVolumeState> SystemVolumes();
+  bool RequestSystemVolume(std::uint64_t session, std::optional<std::uint32_t> percent);
   bool WaitForDebugCompletion(std::chrono::milliseconds timeout);
   void SetConnectionHandler(ConnectionHandler handler) { std::lock_guard lock(mutex_); handler_=std::move(handler); }
   void SetCalibrationRequestHandler(std::function<void(CalibrationOptions)> handler);
   std::string usb_status() const;
  private:
   bool Activate(unsigned index);
-  void Connected(unsigned index,bool connected,bool reliable);
+  void Connected(unsigned index,bool connected,bool reliable,std::uint64_t session);
   void ReportConnection();
-  SenderAuthentication* ActiveAuthentication();
   static constexpr unsigned kReceiverSlots = 5;
   static constexpr unsigned kUsbSlot = 1;
   std::unique_ptr<SenderService> services_[kReceiverSlots];
   std::unique_ptr<SenderAuthentication> authentications_[kReceiverSlots];
   std::array<bool, kReceiverSlots> ready_{};
   std::array<bool, kReceiverSlots> reliable_{};
+  std::array<std::uint64_t, kReceiverSlots> volume_sessions_{};
   std::shared_ptr<SenderPairingState> pairing_;
   QuicServerOptions options_;
   mutable std::mutex mutex_;

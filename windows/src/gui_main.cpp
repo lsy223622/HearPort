@@ -19,6 +19,7 @@
 #include <fstream>
 #include <sstream>
 #include <iomanip>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -332,14 +333,8 @@ class Application {
 
     main_window_ = std::make_unique<MainWindow>(
         [this](MainAction action) { HandleAction(action); },
-        [this](bool editing, bool changed, std::uint32_t value) {
-          volume_editing_ = editing;
-          volume_position_ = value;
-          if (editing) {
-            if (tray_popup_) tray_popup_->Update(connected_, usb_connected_, link_stability_, running_, value, ConnectedCount());
-          } else {
-            CommitVolume(changed);
-          }
+        [this](std::uint64_t session, bool editing, bool changed, std::uint32_t value) {
+          ChangeVolume(session, editing, changed, value);
         });
     const auto result = main_window_->Create(port_, capture_source_ == CaptureSource::endpoint, AutoStartEnabled());
     if (FAILED(result)) {
@@ -490,16 +485,9 @@ class Application {
             if (running_) StopSender();
             else StartService();
           },
-          [this](std::uint32_t percent) {
-            volume_editing_ = true;
-            volume_position_ = percent;
-            main_window_->SetVolume(percent);
-          },
-          [this](std::uint32_t percent) {
-            volume_position_ = percent;
-            CommitVolume(true);
-          },
-          [this] { CommitVolume(false); });
+          [this](std::uint64_t session, bool editing, bool changed, std::uint32_t value) {
+            ChangeVolume(session, editing, changed, value);
+          });
     }
     UpdateVolume();
     NOTIFYICONIDENTIFIER icon{sizeof(icon), hwnd_, kTrayIcon};
@@ -535,23 +523,42 @@ class Application {
     DestroyMenu(menu);
   }
 
-  void CommitVolume(bool changed) {
-    volume_editing_ = false;
-    if (changed && host_ && connected_ && volume_available_) {
-      host_->RequestSystemVolume(volume_position_);
+  void ChangeVolume(std::uint64_t session, bool editing, bool changed, std::uint32_t value) {
+    const auto edit = volume_edits_.find(session);
+    if (edit == volume_edits_.end()) return;
+    edit->second.editing = editing;
+    if (editing || (changed && host_ && host_->RequestSystemVolume(session, value))) {
+      edit->second.position = value;
     }
     UpdateVolume();
   }
 
-  void UpdateVolume() {
-    const auto volume = host_ && connected_ ? host_->SystemVolume()
-                                            : hearport::windows::SystemVolumeState{};
-    volume_available_ = volume.percent.has_value();
-    if (!volume_available_) volume_editing_ = false;
-    if (volume.percent && !volume_editing_ && !volume.adjusting) volume_position_ = *volume.percent;
-    const auto value = volume_available_ ? std::optional{volume_position_} : std::nullopt;
-    main_window_->SetVolume(value);
-    if (tray_popup_) tray_popup_->Update(connected_, usb_connected_, link_stability_, running_, value, ConnectedCount());
+  void UpdateVolume(bool poll = false) {
+    const auto reports = host_ && connected_ ? host_->SystemVolumes()
+        : std::vector<hearport::windows::DeviceVolumeState>{};
+    std::erase_if(volume_edits_, [&reports](const auto& entry) {
+      const auto report = std::ranges::find(reports, entry.first, &hearport::windows::DeviceVolumeState::session);
+      return report == reports.end() || !report->volume.percent;
+    });
+
+    std::vector<VolumeRowValue> values;
+    values.reserve(reports.size());
+    for (const auto& [session, network_number, volume] : reports) {
+      std::optional<std::uint32_t> value;
+      bool editing = false;
+      if (volume.percent) {
+        auto& edit = volume_edits_.try_emplace(session, VolumeEdit{*volume.percent}).first->second;
+        editing = edit.editing;
+        if (!editing && !volume.adjusting) edit.position = *volume.percent;
+        value = edit.position;
+      }
+      if (poll && !editing) host_->RequestSystemVolume(session, std::nullopt);
+      auto name = network_number == 0 ? Tr(L"USB device", L"USB 设备")
+          : Tr(L"Network ", L"网络设备 ") + std::to_wstring(network_number);
+      values.push_back({session, std::move(name), value});
+    }
+    main_window_->SetVolumes(values);
+    if (tray_popup_) tray_popup_->Update(connected_, usb_connected_, link_stability_, running_, values, ConnectedCount());
   }
 
   void UpdateLinkStability() {
@@ -621,9 +628,9 @@ class Application {
     link_stability_ = LinkStability::unknown;
   }
 
-  void UpdateStatus() {
+  void UpdateStatus(bool poll_volume = false) {
     UpdateLinkStability();
-    UpdateVolume();
+    UpdateVolume(poll_volume);
     std::wstring heading;
     std::wstring detail;
     const auto source = connected_ && service_ ? service_->capture_source() : capture_source_;
@@ -1195,10 +1202,7 @@ class Application {
       next_pcm_refresh_ = Clock::now() + std::chrono::seconds(3);
       RefreshSystemPcm();
     }
-    if (host_ && connected_ && !volume_editing_) {
-      host_->RequestSystemVolume(std::nullopt);
-    }
-    if (running_ || pin_expires_) UpdateStatus();
+    if (running_ || pin_expires_) UpdateStatus(true);
     if (!diagnostic_duration_ || !service_) return;
     if (service_->WaitForDebugCompletion(std::chrono::milliseconds(0))) {
       const bool succeeded = service_->debug_test_succeeded();
@@ -1323,11 +1327,8 @@ class Application {
         usb_connected_ = (lparam & 2) != 0;
         if (host_) service_ = &host_->service();
         paired_ = hearport::windows::ProtectedCredentialStore{}.HasAny();
-        if (connected_) {
-          pin_expires_.reset();
-          if (host_) host_->RequestSystemVolume(std::nullopt);
-        }
-        UpdateStatus();
+        if (connected_) pin_expires_.reset();
+        UpdateStatus(true);
         return 0;
       case WM_TIMER:
         if (wparam == kTimer) OnTimer();
@@ -1388,9 +1389,11 @@ class Application {
   HWND hwnd_ = nullptr;
   std::unique_ptr<MainWindow> main_window_;
   std::unique_ptr<TrayPopup> tray_popup_;
-  bool volume_editing_ = false;
-  bool volume_available_ = false;
-  std::uint32_t volume_position_ = 0;
+  struct VolumeEdit {
+    std::uint32_t position;
+    bool editing = false;
+  };
+  std::map<std::uint64_t, VolumeEdit> volume_edits_;
   bool paired_ = false;
   UINT taskbar_created_ = 0;
   bool calibration_selected_ = true;

@@ -50,10 +50,10 @@ class SenderAuthentication {
   // The returned PIN is for the host UI to display and is never persisted.
   bool OpenPairingWindow();
   std::string pairing_pin() const;
-  void SetConnectionHandler(std::function<void(bool, bool)> handler);
+  void SetConnectionHandler(std::function<void(bool, bool, std::uint64_t)> handler);
   void SetCalibrationRequestHandler(std::function<void(CalibrationOptions)> handler);
-  SystemVolumeState SystemVolume();
-  bool RequestSystemVolume(std::optional<std::uint32_t> percent);
+  std::optional<SystemVolumeState> SystemVolume(std::uint64_t session);
+  bool RequestSystemVolume(std::uint64_t session, std::optional<std::uint32_t> percent);
 
   bool HandleControlPayload(std::span<const std::byte> payload);
   void OnDebugSessionEnded(std::array<std::byte, 16> session_id,
@@ -100,7 +100,8 @@ class SenderAuthentication {
   std::string peer_identity_;
   bool authenticated_ = false;
   std::optional<security::RememberedCredential> session_credential_;
-  std::function<void(bool, bool)> connection_handler_;
+  std::function<void(bool, bool, std::uint64_t)> connection_handler_;
+  std::uint64_t volume_session_ = 0;
   std::function<void(CalibrationOptions)> calibration_request_handler_;
   bool calibration_request_pending_ = false;
   bool remember_pairing_ = false;
