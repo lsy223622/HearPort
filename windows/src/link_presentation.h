@@ -11,18 +11,15 @@ struct ConnectionCountPoint {
 };
 
 inline std::span<const ConnectionCountPoint> ConnectionCountDigit(unsigned count) {
+  // Seven-segment strokes share endpoints so both renderers round the same corners.
   static constexpr ConnectionCountPoint two[]{
-      {.02,.22},{.11,.10},{.26,.03},{.49,0},{.72,.03},{.90,.13},{.97,.27},
-      {.94,.40},{.83,.51},{.02,1},{1,1}};
+      {0,0},{1,0},{1,.5},{0,.5},{0,1},{1,1}};
   static constexpr ConnectionCountPoint three[]{
-      {.02,.11},{.20,.03},{.46,0},{.71,.04},{.89,.14},{.94,.25},{.88,.36},
-      {.72,.43},{.46,.47},{.73,.49},{.92,.59},{1,.73},{.96,.85},{.77,.96},
-      {.50,1},{.24,.97},{.02,.88}};
+      {0,0},{1,0},{1,.5},{0,.5},{1,.5},{1,1},{0,1}};
   static constexpr ConnectionCountPoint four[]{
-      {.73,1},{.73,0},{0,.66},{1,.66}};
+      {0,0},{0,.5},{1,.5},{1,0},{1,1}};
   static constexpr ConnectionCountPoint five[]{
-      {.93,0},{.13,0},{.06,.45},{.24,.40},{.48,.38},{.73,.42},{.93,.54},
-      {1,.69},{.96,.84},{.77,.95},{.50,1},{.23,.97},{.02,.88}};
+      {1,0},{0,0},{0,.5},{1,.5},{1,1},{0,1}};
   switch (count) {
     case 2: return two;
     case 3: return three;
