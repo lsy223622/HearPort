@@ -58,6 +58,9 @@ struct ConnectionLogo {
           <Path StrokeThickness="48" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                 Data="M950,627 C995,701 995,793 950,867"/>
           <Path StrokeThickness="48" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+          <Path Stroke="{ThemeResource TextFillColorPrimaryBrush}" StrokeThickness="43"
+                StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                Visibility="Collapsed"/>
         </Canvas>
       </Viewbox>)").as<Viewbox>();
     const auto children = view.Child().as<Canvas>().Children();
@@ -78,15 +81,7 @@ struct ConnectionLogo {
     figure.Segments().Append(cable_);
     geometry.Figures().Append(figure);
     marks_.back().Data(geometry);
-    count_ = TextBlock();
-    count_.Width(202);
-    count_.FontSize(222);
-    count_.TextAlignment(TextAlignment::Center);
-    count_.Foreground(ink_);
-    count_.Visibility(Visibility::Collapsed);
-    Canvas::SetLeft(count_, 793);
-    Canvas::SetTop(count_, 602);
-    children.Append(count_);
+    count_ = children.GetAt(6).as<Shapes::Path>();
     timer_ = view.DispatcherQueue().CreateTimer();
     timer_.Interval(std::chrono::milliseconds(16));
     tick_ = timer_.Tick(winrt::auto_revoke, [this](auto&&, auto&&) { Advance(); });
@@ -111,8 +106,26 @@ struct ConnectionLogo {
               unsigned connected_count = 0) {
     using winrt::Microsoft::UI::Xaml::Visibility;
     const bool multiple = connected_count > 1;
-    count_.Visibility(multiple ? Visibility::Visible : Visibility::Collapsed);
-    if (multiple) count_.Text(std::to_wstring(connected_count));
+    if (count_value_ != connected_count) {
+      count_value_ = connected_count;
+      const auto digit = ConnectionCountDigit(connected_count);
+      count_.Visibility(digit.empty() ? Visibility::Collapsed : Visibility::Visible);
+      if (!digit.empty()) {
+        const auto position = [](ConnectionCountPoint point) -> Point {
+          return {static_cast<float>(812 + point.x * 155), static_cast<float>(646 + point.y * 229)};
+        };
+        winrt::Microsoft::UI::Xaml::Media::PathFigure figure;
+        figure.StartPoint(position(digit.front()));
+        for (const auto& point : digit.subspan(1)) {
+          winrt::Microsoft::UI::Xaml::Media::LineSegment segment;
+          segment.Point(position(point));
+          figure.Segments().Append(segment);
+        }
+        winrt::Microsoft::UI::Xaml::Media::PathGeometry geometry;
+        geometry.Figures().Append(figure);
+        count_.Data(geometry);
+      }
+    }
     for (const auto& mark : marks_) mark.Visibility(multiple ? Visibility::Collapsed : Visibility::Visible);
     const Appearance next{running ? 1.0 : 0.0, connected && usb && !multiple ? 1.0 : 0.0,
                           connected && !usb && !multiple ? 1.0 : 0.0,
@@ -214,7 +227,8 @@ struct ConnectionLogo {
   std::array<winrt::Microsoft::UI::Xaml::Shapes::Path, 4> marks_{nullptr, nullptr, nullptr, nullptr};
   winrt::Microsoft::UI::Xaml::Media::BezierSegment cable_{nullptr};
   winrt::Microsoft::UI::Xaml::Media::SolidColorBrush ink_{nullptr};
-  winrt::Microsoft::UI::Xaml::Controls::TextBlock count_{nullptr};
+  unsigned count_value_ = 0;
+  winrt::Microsoft::UI::Xaml::Shapes::Path count_{nullptr};
   winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer timer_{nullptr};
   winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer::Tick_revoker tick_;
   winrt::Microsoft::UI::Xaml::Window::VisibilityChanged_revoker visibility_;

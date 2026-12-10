@@ -468,7 +468,7 @@ struct TrayPopup::Impl {
     body.Children().Append(header_row);
     content.Children().Append(body);
 
-    volume_rows = std::make_unique<VolumeRows>(change_volume, true);
+    volume_rows = std::make_unique<VolumeRows>(change_volume);
     volume_slot = Grid();
     volume_slot.Height(0);
     volume_slot.Visibility(Visibility::Collapsed);

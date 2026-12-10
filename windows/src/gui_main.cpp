@@ -109,11 +109,18 @@ HICON DrawTrayIcon(int size, bool running, bool connected, bool usb,
   const auto ink = contrast ? GetSysColor(COLOR_WINDOWTEXT)
                             : dark ? RGB(255,255,255) : RGB(27,27,27);
   const auto link = contrast ? GetSysColor(COLOR_HIGHLIGHT) : LinkColor(usb, stability, dark);
-  constexpr unsigned digits[]{0, 0, 0b111001111100111, 0b111001111001111, 0b101101111001001, 0b111100111001111};
-  const auto covers = [](const Stroke& line, double x, double y) {
+  const bool multiple = connected_count > 1;
+  const auto digit = ConnectionCountDigit(connected_count);
+  std::vector<Stroke> count_strokes;
+  for (std::size_t i = 1; i < digit.size(); ++i) {
+    const auto start = digit[i - 1], end = digit[i];
+    count_strokes.push_back({9.7 + start.x * 3.5, 7.5 + start.y * 4.3,
+                             9.7 + end.x * 3.5, 7.5 + end.y * 4.3});
+  }
+  const auto covers = [](const Stroke& line, double x, double y, double radius = .70) {
     const auto dx = line.x2 - line.x1, dy = line.y2 - line.y1;
     const auto t = std::clamp(((x - line.x1) * dx + (y - line.y1) * dy) / (dx * dx + dy * dy), 0.0, 1.0);
-    return std::hypot(x - line.x1 - t * dx, y - line.y1 - t * dy) <= .70;
+    return std::hypot(x - line.x1 - t * dx, y - line.y1 - t * dy) <= radius;
   };
   auto* pixels = static_cast<std::uint32_t*>(bits);
   for (int y = 0; y < size; ++y) for (int x = 0; x < size; ++x) {
@@ -122,11 +129,11 @@ HICON DrawTrayIcon(int size, bool running, bool connected, bool usb,
       const auto px = (x + (sx + .5) / 4) * 16 / size;
       const auto py = (y + (sy + .5) / 4) * 16 / size;
       const auto hit = [&](const Stroke& stroke) { return covers(stroke, px, py); };
-      const bool multiple = connected_count > 1;
       bool signal_hit = connected && !multiple && usb && std::ranges::any_of(cable, hit);
-      if (multiple && connected_count < std::size(digits) && px >= 10 && px < 13 && py >= 7 && py < 12) {
-        const auto bit = 14 - (static_cast<int>(py)-7)*3 - (static_cast<int>(px)-10);
-        signal_hit = ((digits[connected_count] >> bit) & 1u) != 0;
+      if (multiple && px >= 9 && px < 14 && py >= 7 && py < 13) {
+        signal_hit = std::ranges::any_of(count_strokes, [&](const Stroke& stroke) {
+          return covers(stroke, px, py, .50);
+        });
       }
       if (connected && !multiple && !usb) {
         for (int bar = 0; bar < LinkBars(stability); ++bar)

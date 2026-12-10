@@ -365,7 +365,7 @@ struct MainWindow::Impl {
     pair = Command(Tr(L"Pair device", L"配对设备"), MainAction::pair);
     SettingRow(devices, Symbol::CellPhone, Tr(L"Devices", L"设备"), pair, pairing);
 
-    volume_rows = std::make_unique<VolumeRows>(change_volume, false);
+    volume_rows = std::make_unique<VolumeRows>(change_volume);
     volume_card = Surface();
     volume_card.Padding({16, 8, 16, 8});
     volume_card.Child(volume_rows->view());

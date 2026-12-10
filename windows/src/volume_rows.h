@@ -11,7 +11,7 @@
 class VolumeRows {
  public:
   static constexpr int row_height = 34;
-  VolumeRows(VolumeChange change, bool show_mute);
+  explicit VolumeRows(VolumeChange change);
   void Set(std::span<const VolumeRowValue> values);
   void CancelDrags();
   bool IsDragging() const;
@@ -20,7 +20,6 @@ class VolumeRows {
  private:
   struct Row;
   VolumeChange change_;
-  bool show_mute_;
   winrt::Microsoft::UI::Xaml::Controls::StackPanel view_;
   std::vector<std::shared_ptr<Row>> rows_;
 };

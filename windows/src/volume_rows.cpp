@@ -27,12 +27,10 @@ struct VolumeRows::Row : std::enable_shared_from_this<Row> {
   VolumeChange change;
   Grid grid;
   Slider slider;
-  TextBlock title{nullptr};
   TextBlock percentage;
-  Button mute{nullptr};
-  SymbolIcon speaker{nullptr};
-  FontIcon device_icon{nullptr}, transport_icon{nullptr}, usb_quality{nullptr};
-  Shapes::Line muted_slash{nullptr};
+  Button mute;
+  FontIcon device_icon, transport_icon;
+  Shapes::Line muted_slash;
   VolumeDeviceForm form = VolumeDeviceForm::unknown;
   bool usb = false;
   LinkStability stability = LinkStability::unknown;
@@ -45,7 +43,7 @@ struct VolumeRows::Row : std::enable_shared_from_this<Row> {
   bool setting = false;
   bool adjustable = false;
 
-  Row(const VolumeRowValue& value, VolumeChange callback, bool show_mute)
+  Row(const VolumeRowValue& value, VolumeChange callback)
       : session(value.session), change(std::move(callback)) {
     grid.Height(row_height);
     grid.ColumnSpacing(8);
@@ -54,89 +52,60 @@ struct VolumeRows::Row : std::enable_shared_from_this<Row> {
       column.Width(width);
       grid.ColumnDefinitions().Append(column);
     };
-    add_column({show_mute ? 32.0 : 24.0, GridUnitType::Pixel});
-    if (!show_mute) add_column({146, GridUnitType::Pixel});
+    add_column({32, GridUnitType::Pixel});
     add_column({1, GridUnitType::Star});
-    add_column(show_mute ? GridLength{1, GridUnitType::Auto} : GridLength{44, GridUnitType::Pixel});
-    if (show_mute) {
-      mute = Button();
-      mute.Padding({0, 0, 0, 0});
-      mute.BorderThickness({0, 0, 0, 0});
-      mute.Background(Media::SolidColorBrush(winrt::Windows::UI::Color{}));
-      mute.Width(32);
-      mute.Height(30);
-      mute.HorizontalContentAlignment(HorizontalAlignment::Center);
-      mute.VerticalAlignment(VerticalAlignment::Center);
+    add_column({1, GridUnitType::Auto});
+    mute.Padding({0, 0, 0, 0});
+    mute.BorderThickness({0, 0, 0, 0});
+    mute.Background(Media::SolidColorBrush(winrt::Windows::UI::Color{}));
+    mute.Width(32);
+    mute.Height(30);
+    mute.HorizontalContentAlignment(HorizontalAlignment::Center);
+    mute.VerticalAlignment(VerticalAlignment::Center);
 
-      StackPanel icon;
-      icon.Orientation(Orientation::Horizontal);
-      icon.Spacing(2);
-      Grid device;
-      device.Width(18);
-      device.Height(18);
-      device_icon = FontIcon();
-      device_icon.FontFamily(Media::FontFamily(L"Segoe Fluent Icons"));
-      device_icon.FontSize(17);
-      device.Children().Append(device_icon);
-      muted_slash = Shapes::Line();
-      muted_slash.X1(2); muted_slash.Y1(16);
-      muted_slash.X2(16); muted_slash.Y2(2);
-      muted_slash.StrokeThickness(1.5);
-      muted_slash.Visibility(Visibility::Collapsed);
-      device.Children().Append(muted_slash);
-      icon.Children().Append(device);
-      transport_icon = FontIcon();
-      transport_icon.FontFamily(Media::FontFamily(L"Segoe Fluent Icons"));
-      transport_icon.FontSize(11);
-      transport_icon.VerticalAlignment(VerticalAlignment::Center);
-      transport_icon.Foreground(Media::SolidColorBrush());
-      usb_quality = FontIcon();
-      usb_quality.FontFamily(Media::FontFamily(L"Segoe Fluent Icons"));
-      usb_quality.FontSize(7);
-      usb_quality.Foreground(transport_icon.Foreground());
-      StackPanel transport;
-      transport.VerticalAlignment(VerticalAlignment::Center);
-      transport.Children().Append(transport_icon);
-      transport.Children().Append(usb_quality);
-      icon.Children().Append(transport);
-      mute.Content(icon);
-      grid.Children().Append(mute);
-      PaintLink();
-    } else {
-      speaker = SymbolIcon(Symbol::Volume);
-      speaker.VerticalAlignment(VerticalAlignment::Center);
-      grid.Children().Append(speaker);
-      title = TextBlock();
-      title.TextTrimming(TextTrimming::CharacterEllipsis);
-      title.VerticalAlignment(VerticalAlignment::Center);
-      Grid::SetColumn(title, 1);
-      grid.Children().Append(title);
-    }
+    StackPanel icon;
+    icon.Orientation(Orientation::Horizontal);
+    icon.Spacing(2);
+    Grid device;
+    device.Width(18);
+    device.Height(18);
+    device_icon.FontFamily(Media::FontFamily(L"Segoe Fluent Icons"));
+    device_icon.FontSize(17);
+    device.Children().Append(device_icon);
+    muted_slash.X1(2); muted_slash.Y1(16);
+    muted_slash.X2(16); muted_slash.Y2(2);
+    muted_slash.StrokeThickness(1.5);
+    muted_slash.Visibility(Visibility::Collapsed);
+    device.Children().Append(muted_slash);
+    icon.Children().Append(device);
+    transport_icon.FontFamily(Media::FontFamily(L"Segoe Fluent Icons"));
+    transport_icon.FontSize(11);
+    transport_icon.VerticalAlignment(VerticalAlignment::Center);
+    transport_icon.Foreground(Media::SolidColorBrush());
+    icon.Children().Append(transport_icon);
+    mute.Content(icon);
+    grid.Children().Append(mute);
+    PaintLink();
     slider.Maximum(100);
     slider.StepFrequency(1);
     slider.IsThumbToolTipEnabled(false);
     slider.VerticalAlignment(VerticalAlignment::Center);
-    Grid::SetColumn(slider, show_mute ? 1 : 2);
+    Grid::SetColumn(slider, 1);
     grid.Children().Append(slider);
     percentage.VerticalAlignment(VerticalAlignment::Center);
-    if (show_mute) percentage.MinWidth(38);
+    percentage.MinWidth(38);
     percentage.TextAlignment(TextAlignment::Right);
-    Grid::SetColumn(percentage, show_mute ? 2 : 3);
+    Grid::SetColumn(percentage, 2);
     grid.Children().Append(percentage);
   }
 
   std::uint32_t Position() const { return static_cast<std::uint32_t>(std::lround(slider.Value())); }
 
   void PaintLink() {
-    device_icon.Glyph(form == VolumeDeviceForm::tablet ? L"\uE70A"
-        : form == VolumeDeviceForm::phone ? L"\uE8EA" : L"\uE772");
+    transport_icon.Visibility(form == VolumeDeviceForm::unknown ? Visibility::Collapsed : Visibility::Visible);
     transport_icon.Glyph(usb ? L"\uE88E"
         : stability == LinkStability::poor ? L"\uE872"
         : stability == LinkStability::variable ? L"\uE873" : L"\uE874");
-    usb_quality.Visibility(usb ? Visibility::Visible : Visibility::Collapsed);
-    usb_quality.Glyph(stability == LinkStability::unknown ? L"\uE904"
-        : stability == LinkStability::poor ? L"\uE905"
-        : stability == LinkStability::variable ? L"\uE906" : L"\uE907");
     const auto high_contrast = winrt::Windows::UI::ViewManagement::AccessibilitySettings().HighContrast();
     const auto rgb = high_contrast ? GetSysColor(COLOR_WINDOWTEXT)
         : LinkColor(usb, stability, mute.ActualTheme() == ElementTheme::Dark);
@@ -149,38 +118,36 @@ struct VolumeRows::Row : std::enable_shared_from_this<Row> {
     const auto value = Position();
     const auto text = shown ? std::to_wstring(value) + L"%" : std::wstring(L"—");
     if (percentage.Text() != text) percentage.Text(text);
-    const auto symbol = shown && value == 0 ? Symbol::Mute : Symbol::Volume;
-    if (speaker && speaker.Symbol() != symbol) speaker.Symbol(symbol);
-    if (mute) {
-      muted_slash.Visibility(shown && value == 0 ? Visibility::Visible : Visibility::Collapsed);
-      const bool chinese = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE;
-      const auto quality = stability == LinkStability::stable ? (chinese ? L"稳定" : L"Stable")
-          : stability == LinkStability::variable ? (chinese ? L"波动" : L"Fluctuating")
-          : stability == LinkStability::poor ? (chinese ? L"不稳定" : L"Unstable")
-          : (chinese ? L"评估中" : L"Assessing link");
-      auto description = name + L" · " + quality;
-      if (adjustable) {
-        description += value ? (chinese ? L" · 静音" : L" · Mute")
-                             : (chinese ? L" · 取消静音" : L" · Unmute");
-      }
-      if (Automation::AutomationProperties::GetName(mute) != description) {
-        Automation::AutomationProperties::SetName(mute, description);
-        ToolTipService::SetToolTip(mute, winrt::box_value(description));
-        ToolTipService::SetToolTip(grid, winrt::box_value(description));
-      }
+    const bool muted = shown && value == 0;
+    const bool known = form != VolumeDeviceForm::unknown;
+    const auto glyph = form == VolumeDeviceForm::tablet ? L"\uE70A"
+        : form == VolumeDeviceForm::phone ? L"\uE8EA"
+        : muted ? L"\uE74F" : L"\uE767";
+    if (device_icon.Glyph() != glyph) device_icon.Glyph(glyph);
+    muted_slash.Visibility(known && muted ? Visibility::Visible : Visibility::Collapsed);
+    const bool chinese = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE;
+    const auto quality = stability == LinkStability::stable ? (chinese ? L"稳定" : L"Stable")
+        : stability == LinkStability::variable ? (chinese ? L"波动" : L"Fluctuating")
+        : stability == LinkStability::poor ? (chinese ? L"不稳定" : L"Unstable")
+        : (chinese ? L"评估中" : L"Assessing link");
+    auto description = name + L" · " + quality;
+    if (adjustable) {
+      description += muted ? (chinese ? L" · 取消静音" : L" · Unmute")
+                           : (chinese ? L" · 静音" : L" · Mute");
+    }
+    if (Automation::AutomationProperties::GetName(mute) != description) {
+      Automation::AutomationProperties::SetName(mute, description);
+      ToolTipService::SetToolTip(mute, winrt::box_value(description));
+      ToolTipService::SetToolTip(grid, winrt::box_value(description));
     }
   }
 
   void Set(const VolumeRowValue& entry) {
     if (name != entry.name) {
       name = entry.name;
-      if (title) {
-        title.Text(name);
-        ToolTipService::SetToolTip(title, winrt::box_value(name));
-      }
       Automation::AutomationProperties::SetName(slider, name);
     }
-    if (mute && (entry.form != form || entry.usb != usb || entry.stability != stability)) {
+    if (entry.form != form || entry.usb != usb || entry.stability != stability) {
       form = entry.form;
       usb = entry.usb;
       stability = entry.stability;
@@ -191,7 +158,7 @@ struct VolumeRows::Row : std::enable_shared_from_this<Row> {
     adjustable = entry.adjustable && value.has_value();
     if (!adjustable) { dragging = false; pending.reset(); wheel = 0; }
     slider.IsEnabled(adjustable);
-    if (mute) mute.IsEnabled(adjustable);
+    mute.IsEnabled(adjustable);
     if (!dragging && !pending) {
       if (value && *value) unmuted = *value;
       setting = true;
@@ -254,20 +221,18 @@ struct VolumeRows::Row : std::enable_shared_from_this<Row> {
         }
       });
     });
-    if (mute) {
-      mute.ActualThemeChanged([weak](auto&&, auto&&) {
-        if (const auto row = weak.lock()) row->PaintLink();
-      });
-      mute.Click([weak](auto&&, auto&&) {
-        if (const auto row = weak.lock(); row && row->adjustable && !row->dragging)
-          row->slider.Value(row->Position() ? 0 : row->unmuted);
-      });
-    }
+    mute.ActualThemeChanged([weak](auto&&, auto&&) {
+      if (const auto row = weak.lock()) row->PaintLink();
+    });
+    mute.Click([weak](auto&&, auto&&) {
+      if (const auto row = weak.lock(); row && row->adjustable && !row->dragging)
+        row->slider.Value(row->Position() ? 0 : row->unmuted);
+    });
   }
 };
 
-VolumeRows::VolumeRows(VolumeChange change, bool show_mute)
-    : change_(std::move(change)), show_mute_(show_mute) {}
+VolumeRows::VolumeRows(VolumeChange change)
+    : change_(std::move(change)) {}
 
 void VolumeRows::Set(std::span<const VolumeRowValue> values) {
   if (!std::ranges::equal(rows_, values, {}, &Row::session, &VolumeRowValue::session)) {
@@ -276,7 +241,7 @@ void VolumeRows::Set(std::span<const VolumeRowValue> values) {
       const auto existing = std::ranges::find(rows_, value.session, &Row::session);
       if (existing != rows_.end()) next.push_back(*existing);
       else {
-        auto row = std::make_shared<Row>(value, change_, show_mute_);
+        auto row = std::make_shared<Row>(value, change_);
         row->ConnectInput();
         next.push_back(std::move(row));
       }
