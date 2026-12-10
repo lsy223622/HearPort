@@ -22,7 +22,10 @@ SenderHost::SenderHost(QuicServerOptions options,std::filesystem::path root)
     services_[i]->SetResetHandler([this,i] { authentications_[i]->OnCaptureReset(); });
     services_[i]->SetDebugEndedHandler([this,i](auto id,auto reason) { authentications_[i]->OnDebugSessionEnded(id,reason); });
     services_[i]->SetActivationHandler([this,i] { return Activate(i); });
-    if(i==kUsbSlot) services_[i]->SetBudgetHandler([this](std::uint32_t ms) { tunnel_.SetMaximumLatency(std::chrono::milliseconds(ms)); });
+    if(i==kUsbSlot) {
+      services_[i]->SetBudgetHandler([this](std::uint32_t ms) { tunnel_.SetMaximumLatency(std::chrono::milliseconds(ms)); });
+      authentications_[i]->SetPeerEndingHandler([this] { tunnel_.OnPeerEnding(); });
+    }
     if(i>kUsbSlot) services_[0]->quic_server().AddReceiverSlot(services_[i]->quic_server());
     authentications_[i]->SetConnectionHandler([this,i](bool connected,bool reliable,std::uint64_t session) {
       Connected(i,connected,reliable,session);

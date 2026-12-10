@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace hearport::windows {
@@ -118,15 +119,20 @@ class BulkAccessory final : public AndroidAccessory {
                         static_cast<ULONG>(buffer.size()), &count, nullptr)) return count;
     const auto error = GetLastError();
     if (error == ERROR_SEM_TIMEOUT || error == ERROR_TIMEOUT) return 0;
-    throw std::runtime_error("Android USB read failed");
+    throw std::runtime_error("Android USB read failed (Win32 " + std::to_string(error) + ")");
   }
 
   std::size_t Write(std::span<const std::byte> bytes) override {
     ULONG count = 0;
     const auto size = static_cast<ULONG>(std::min<std::size_t>(bytes.size(), 16'384));
     if (!WinUsb_WritePipe(usb_->handle, output_, reinterpret_cast<PUCHAR>(const_cast<std::byte*>(bytes.data())),
-                         size, &count, nullptr) || count == 0)
-      throw std::runtime_error("Android USB write failed");
+                         size, &count, nullptr)) {
+      const auto error = GetLastError();
+      throw std::system_error(static_cast<int>(error), std::system_category(),
+                              "Android USB write failed (Win32 " + std::to_string(error) +
+                              ", bytes " + std::to_string(size) + ")");
+    }
+    if (count == 0) throw std::runtime_error("Android USB write transferred zero bytes");
     return count;
   }
 

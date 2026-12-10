@@ -16,6 +16,7 @@
 #include <map>
 #include <optional>
 #include <stdexcept>
+#include <system_error>
 #include <thread>
 #include <utility>
 
@@ -151,6 +152,10 @@ bool Ready(SOCKET socket,bool write,int milliseconds=100,bool check_except=false
   timeval wait{milliseconds/1000,(milliseconds%1000)*1000};
   return select(0,write?nullptr:&set,write?&set:nullptr,check_except?&except:nullptr,&wait)>0;
 }
+bool TransferTimedOut(const std::system_error& error) {
+  const auto code=error.code().value();
+  return code==ERROR_SEM_TIMEOUT || code==ERROR_TIMEOUT;
+}
 }
 std::vector<std::uint32_t> ParseUsbDevices(std::string_view xml) { try { return Devices(Parse(xml)); } catch(...) { return {}; } }
 bool IsUsbDeviceChange(std::span<const std::uint32_t> known,std::string_view xml) { return DeviceChange(known,Parse(xml)); }
@@ -158,6 +163,7 @@ bool IsUsbDeviceDetached(std::uint32_t device,std::string_view xml) { return Dev
 struct UsbTunnel::Impl {
   std::atomic<bool> stop{false}; std::atomic<long long> maximum_ms{100};
   std::atomic<unsigned> quic_closes{0};
+  std::atomic<unsigned> peer_ends{0};
   std::thread worker; std::uint16_t port=0; StatusHandler status; LogHandler log;
   std::string last_status;
   std::chrono::steady_clock::time_point last_status_logged{};
@@ -259,8 +265,9 @@ struct UsbTunnel::Impl {
       }
     }
   }
-  void PumpAndroid(AndroidAccessory& accessory) {
+  bool PumpAndroid(AndroidAccessory& accessory) {
     const auto starting_close = quic_closes.load();
+    const auto starting_peer_end = peer_ends.load();
     Socket udp(::socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP));
     Nonblocking(udp.fd);
     auto address=Address(port);
@@ -269,7 +276,16 @@ struct UsbTunnel::Impl {
     auto identity=std::span<const std::byte>(peer_identity_frame);
     while(!identity.empty()) {
       Check();
-      identity=identity.subspan(accessory.Write(identity));
+      try {
+        identity=identity.subspan(accessory.Write(identity));
+      } catch(const std::system_error& error) {
+        // A configured AOA interface can be present before the Android app reads it.
+        if(identity.size()==peer_identity_frame.size() && TransferTimedOut(error))
+          return false;
+        throw std::runtime_error(std::string("Android USB identity handshake: ")+error.what());
+      } catch(const std::exception& error) {
+        throw std::runtime_error(std::string("Android USB identity handshake: ")+error.what());
+      }
     }
     UsbPacketDecoder decoder;
     UsbPacketQueue outgoing;
@@ -278,11 +294,9 @@ struct UsbTunnel::Impl {
     auto received_at=std::chrono::steady_clock::now();
     std::optional<std::chrono::steady_clock::time_point> partial_since;
     bool peer_started=false;
+    const auto session_closed=[&] { return peer_started && quic_closes.load()!=starting_close; };
     while(!stop) {
-      if(peer_started && quic_closes.load()!=starting_close) {
-        ReportStatus("Waiting for Android USB packets");
-        return;
-      }
+      if(session_closed()) break;
       const auto amount=accessory.Read(usb_data);
       const auto now=std::chrono::steady_clock::now();
       if(amount) {
@@ -320,22 +334,32 @@ struct UsbTunnel::Impl {
         if(size>0 && !outgoing.Push(std::span(udp_data).first(static_cast<std::size_t>(size)),now))
           throw std::runtime_error("Android USB queue overflow");
       }
-      while(!outgoing.Front().empty() && !stop) {
-        if(outgoing.Expired(std::chrono::steady_clock::now(),std::chrono::milliseconds(maximum_ms.load())))
-          throw std::runtime_error("Android USB queue deadline exceeded");
-        outgoing.Consume(accessory.Write(outgoing.Front()));
+      try {
+        while(!outgoing.Front().empty() && !stop && !session_closed()) {
+          if(outgoing.Expired(std::chrono::steady_clock::now(),std::chrono::milliseconds(maximum_ms.load())))
+            throw std::runtime_error("Android USB queue deadline exceeded");
+          outgoing.Consume(accessory.Write(outgoing.Front()));
+        }
+      } catch(const std::system_error& error) {
+        // Forward the SessionEndAck; the peer can close AOA before QUIC.
+        const bool peer_ending=peer_started && peer_ends.load()!=starting_peer_end;
+        if(!session_closed() && !(peer_ending && TransferTimedOut(error))) throw;
+        break;
       }
     }
+    if(!stop) ReportStatus("Waiting for Android USB packets");
+    return true;
   }
   void Run() {
     WSADATA data; if(WSAStartup(MAKEWORD(2,2),&data)) { ReportStatus("USB socket unavailable"); return; }
     unsigned retry=1; std::size_t rotation=0;
     while(!stop) {
+      bool waiting_for_android=false;
       try {
         if(auto accessory=FindAndroidAccessory()) {
           retry=1;
-          PumpAndroid(*accessory);
-          continue;
+          if(PumpAndroid(*accessory)) continue;
+          waiting_for_android=true;
         }
       } catch(const std::exception& e) {
         if(!stop) ReportStatus(e.what());
@@ -353,7 +377,7 @@ struct UsbTunnel::Impl {
             } catch(const std::exception& e) { if(!stop) ReportStatus(e.what()); }
           }
           ++rotation;
-        } else ReportStatus("Waiting for USB device");
+        } else ReportStatus(waiting_for_android?"Waiting for Android USB receiver":"Waiting for USB device");
         const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(retry);
         while(!stop && std::chrono::steady_clock::now()<until) if(Ready(events.fd,false) && DeviceChange(devices,Receive(events.fd))) break;
       } catch(const std::exception& e) {
@@ -376,5 +400,6 @@ bool UsbTunnel::Start(std::uint16_t port,std::span<const std::byte> spki_sha256,
 }
 void UsbTunnel::SetMaximumLatency(std::chrono::milliseconds maximum) { impl_->maximum_ms=std::clamp<long long>(maximum.count(),1,60000); }
 void UsbTunnel::OnQuicClosed() { ++impl_->quic_closes; }
+void UsbTunnel::OnPeerEnding() { ++impl_->peer_ends; }
 void UsbTunnel::Stop() { impl_->stop=true; if(impl_->worker.joinable()) impl_->worker.join(); }
 }

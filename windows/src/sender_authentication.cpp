@@ -69,6 +69,11 @@ void SenderAuthentication::SetConnectionHandler(
   connection_handler_ = std::move(handler);
 }
 
+void SenderAuthentication::SetPeerEndingHandler(std::function<void()> handler) {
+  std::lock_guard lock(mutex_);
+  peer_ending_handler_ = std::move(handler);
+}
+
 void SenderAuthentication::SetCalibrationRequestHandler(
     std::function<void(CalibrationOptions)> handler) {
   std::lock_guard lock(mutex_);
@@ -517,6 +522,7 @@ bool SenderAuthentication::HandleControlPayload(
           return Fail(ErrorCode::internal, "unable to remove revoked pairing");
         }
       }
+      if (peer_ending_handler_) peer_ending_handler_();
       wire::ControlEnvelope ack;
       ack.type = wire::ControlMessageType::session_end_ack;
       return Send(ack);

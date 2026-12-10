@@ -53,6 +53,7 @@ class SenderAuthentication {
   bool OpenPairingWindow();
   std::string pairing_pin() const;
   void SetConnectionHandler(std::function<void(bool, bool, std::uint64_t)> handler);
+  void SetPeerEndingHandler(std::function<void()> handler);
   void SetCalibrationRequestHandler(std::function<void(CalibrationOptions)> handler);
   std::optional<ReceiverVolumeState> ReceiverVolume(std::uint64_t session);
   bool RequestSystemVolume(std::uint64_t session, std::optional<std::uint32_t> percent);
@@ -103,6 +104,7 @@ class SenderAuthentication {
   bool authenticated_ = false;
   std::optional<security::RememberedCredential> session_credential_;
   std::function<void(bool, bool, std::uint64_t)> connection_handler_;
+  std::function<void()> peer_ending_handler_;
   std::uint64_t volume_session_ = 0;
   std::function<void(CalibrationOptions)> calibration_request_handler_;
   bool calibration_request_pending_ = false;
