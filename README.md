@@ -107,11 +107,11 @@ HearPort turns your iPad into a low-latency wireless or wired audio output for y
 
 | Platform | Minimum Requirements | Notes |
 | --- | --- | --- |
-| **Windows (Sender)** | Windows 11 (x64)<br>[Windows App Runtime 2.6.5 (x64)](https://aka.ms/windowsappsdk/2.6/2.6.5/windowsappruntimeinstall-x64.exe)+ | Portable ZIP bundling VC++ runtime and `msquic.dll` — keep all extracted files in one folder. Unsigned `v0.1.0` binaries may trigger Windows SmartScreen (**More info → Run anyway** after verifying `SHA256SUMS.txt`). Optional USB mode requires **Apple Devices** or **iTunes** (`Apple Mobile Device Service`). |
+| **Windows (Sender)** | Windows 11 (x64)<br>[Windows App Runtime 2.6.5 (x64)](https://aka.ms/windowsappsdk/2.6/2.6.5/windowsappruntimeinstall-x64.exe)+ | Portable ZIP bundling VC++ runtime and `msquic.dll`. Keep all extracted files in one folder. Unsigned binaries may trigger Windows SmartScreen (**More info → Run anyway** after verifying `SHA256SUMS.txt`). For iPad USB mode, install **Apple Devices** or **iTunes** (`Apple Mobile Device Service`). |
 | **iPad (Receiver)** | iPadOS 16.0+<br>*(iPadOS 17.2+ for audio App Shortcuts)* | Distributed as an unsigned `.ipa`. Sideload using AltStore, SideStore, Sideloadly, or Xcode (free Apple IDs require 7-day re-signing; allow **Local Network** access and trust your developer profile on iPad). |
 
 > [!NOTE]
-> **`v0.1.0` Release vs. `main` Source Tree:** Public **`v0.1.0`** binaries (`windows-x64.zip` + `ipad-203-unsigned.ipa`, commit [`9927991a`](https://github.com/lsy223622/HearPort/tree/v0.1.0)) support Windows 11 + a single remembered iPad (`Pair new iPad` / `Unpair iPad`). Unreleased commits on **`main`** add multi-receiver management (`Pair device`, **Settings → Allow simultaneous playback**, **Clear all pairings**) and an experimental native [Android receiver](android/README.md) in source form. Always run matching PC & receiver builds from the same Release or CI commit.
+> Use Windows and receiver builds from the same release or CI commit. See the [Android receiver guide](android/README.md) for build instructions and USB setup.
 
 ## Quick Start
 
@@ -123,8 +123,7 @@ HearPort turns your iPad into a low-latency wireless or wired audio output for y
    Run `HearPort.exe` on Windows (click **More info → Run anyway** if SmartScreen warns on an unsigned binary, and allow **UDP `52137`** on your local network if Windows Firewall prompts). Open **HearPort** on your iPad and grant **Local Network** permission. Your PC appears automatically via DNS-SD (`_hearport._udp`); if multicast discovery is unavailable, enter the PC's hostname or IP address shown in Windows **Overview → Connection** manually.
 
 3. **Pair once with a 6-digit PIN**  
-   - In **`v0.1.0`**: Click **Pair new iPad** on Windows **Overview** to display a 6-digit PIN, then tap your PC on iPad, pick **Pair and remember**, and enter the PIN.
-   - In **`main` source/Actions builds**: Click **Pair device** on Windows **Overview** and enter the PIN on each receiver you want to remember. In Windows **Settings**, leave **Allow simultaneous playback** off for single-device USB-priority handoff, or turn it on to stream to multiple paired receivers at once.
+   Click **Pair device** on Windows **Overview**. Select your PC on the receiver, choose to remember it, and enter the PIN. In Windows **Settings**, turn on **Allow simultaneous playback** to stream to multiple paired receivers. With the setting off, USB takes priority and the first connected network receiver plays when no USB receiver is connected.
 
 4. **Stream over Wi-Fi or plug in USB**  
    Tap your paired PC on iPad to start playing. For wired USB streaming, install Apple's **Apple Devices** app or **iTunes** on Windows *(not needed for Wi-Fi)*, connect a data cable, unlock your iPad, and tap **Trust** if prompted. In **Automatic** mode, USB automatically preempts Wi-Fi and unplugging returns playback to your remembered LAN route.
@@ -136,7 +135,7 @@ HearPort turns your iPad into a low-latency wireless or wired audio output for y
 
 - **Windows Volume Controls**: The tray popup and the main window's **Overview** show a separate volume slider for each connected receiver. Scroll over a slider to adjust that device by 5%, or click its speaker button in the tray popup to toggle mute. Double-click the tray icon to open **Overview**, or right-click for **Open HearPort** / **Exit**.
 - **Auto-Tuning Your Wi-Fi**: Long-press an available PC on the iPad home screen to start **Automatic test and recommendations** (unpaired PCs prompt for a PIN first). Pick **Low latency**, **Balanced**, or **Stability first**. HearPort pauses playback, benchmarks random traffic across Datagram and Reliable QUIC in ABBA order, verifies the winning profile, applies it to **Network audio** only, and reconnects automatically.
-- **Unpairing**: Long-press a PC on iPad to forget it, or click **Unpair iPad** on Windows **Overview** *(in `main` builds: **Settings → Clear all pairings**)*. Both delete local credentials and send a best-effort authenticated unpair notice if connected. Explicit authentication rejections pause automatic retries without deleting saved credentials; ordinary network timeouts preserve them.
+- **Unpairing**: Long-press a PC on iPad to forget it, or use **Settings → Clear all pairings** on Windows. Both delete local credentials and send a best-effort authenticated unpair notice if connected. Explicit authentication rejections pause automatic retries while preserving saved credentials. Ordinary network timeouts also preserve them.
 - **Keep Screen Awake**: Enabling **Keep screen awake** on iPad keeps the display on while HearPort is in the foreground; automated network tests also keep the screen awake while running.
 
 ## How It Works

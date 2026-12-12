@@ -1,7 +1,7 @@
 # Windows Setup & Troubleshooting
 
 > [!IMPORTANT]
-> **Prerequisites:** HearPort requires **Windows 11 (x64)** and [Windows App Runtime 2.6.5 (x64)](https://aka.ms/windowsappsdk/2.6/2.6.5/windowsappruntimeinstall-x64.exe) or later. When extracting the portable Release ZIP, keep `HearPort.exe` and all bundled DLLs (including `msquic.dll` and the VC++ runtime DLLs) in the **same folder**. Because `v0.1.0` release binaries are unsigned, verify `SHA256SUMS.txt` first and choose **More info → Run anyway** if Windows Defender SmartScreen prompts on first launch.
+> **Prerequisites:** HearPort requires **Windows 11 (x64)** and [Windows App Runtime 2.6.5 (x64)](https://aka.ms/windowsappsdk/2.6/2.6.5/windowsappruntimeinstall-x64.exe) or later. When extracting the portable Release ZIP, keep `HearPort.exe` and all bundled DLLs (including `msquic.dll` and the VC++ runtime DLLs) in the **same folder**. Because release binaries are unsigned, verify `SHA256SUMS.txt` first and choose **More info → Run anyway** if Windows Defender SmartScreen prompts on first launch.
 
 For iPad installation, quick start, and source build instructions, see the [Main README](https://github.com/lsy223622/HearPort/blob/main/README.md) or [Building from Source](https://github.com/lsy223622/HearPort/blob/main/README.md#local-development-verification).
 
@@ -13,10 +13,10 @@ For iPad installation, quick start, and source build instructions, see the [Main
    HearPort advertises itself on the local network over Windows DNS-SD (`_hearport._udp`). Open HearPort on your iPad and pick your PC from the list. If discovery or Local Network permission is unavailable, enter the PC's hostname or IP address manually.
 
 2. **Pair with a PIN**  
-   On the Windows **Overview** tab, click **Pair new iPad** *(or **Pair device** on source/`main` builds)* to show a temporary 6-digit PIN. On your iPad, choose **Pair and remember** and enter the PIN.
+   On the Windows **Overview** tab, click **Pair device** to show a temporary 6-digit PIN. On your iPad, choose **Pair and remember** and enter the PIN.
    - Pairing works identically over **LAN** or **USB** and enforces the same certificate pinning and SPAKE2 authentication.
    - Choosing a one-time connection does not save credentials on either device.
-   - **`v0.1.0` vs. `main` builds**: `v0.1.0` pairs with a single remembered iPad and exposes **Unpair iPad** on **Overview**. Source builds on `main` remember multiple receivers per PC and add **Settings → Allow simultaneous playback** and **Clear all pairings** (with the toggle off, USB takes priority and the first admitted network receiver keeps playback until disconnect or USB preemption).
+   - Use **Settings → Allow simultaneous playback** to stream to multiple paired receivers. With the setting off, USB takes priority and the first connected network receiver plays when no USB receiver is connected. Use **Clear all pairings** in Settings to remove saved receivers.
 
 3. **Identity & Certificate Reuse**  
    The GUI automatically generates and reuses a local TLS certificate. Replacing or deleting that certificate changes the PC's cryptographic identity and requires re-pairing your iPad.
@@ -25,7 +25,7 @@ For iPad installation, quick start, and source build instructions, see the [Main
 
 ## System Tray Controls
 
-- **Left-click**: Open quick status, sender controls, and the iPad volume slider (shown whenever the connected iPad reports its system volume; scroll to step by 5%, or click the speaker icon to mute).
+- **Left-click**: Open quick status, sender controls, and each connected receiver's volume. For receivers with volume control enabled, scroll on the slider to adjust by 5% or click the device icon to mute.
 - **Double-click**: Jump straight to the **Overview** window.
 - **Right-click**: Open the context menu (**Open HearPort** / **Exit**).
 

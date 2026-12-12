@@ -108,11 +108,11 @@ HearPort 可以把 iPad 变成 Windows 11 电脑的低延迟无线或有线音�
 
 | 端 | 最低要求 | 说明 |
 | --- | --- | --- |
-| **Windows 发送端** | Windows 11 (x64)<br>[Windows App Runtime 2.6.5 (x64)](https://aka.ms/windowsappsdk/2.6/2.6.5/windowsappruntimeinstall-x64.exe) 或更高版本 | 以绿色便携 ZIP 分发，内含 VC++ 运行库与 `msquic.dll`，解压后请保持目录内文件完整。`v0.1.0` 二进制未签代码签名证书，校验 `SHA256SUMS.txt` 后若触发 SmartScreen 请点击**详细信息 → 仍要运行**。仅在使用 USB 模式时需另装 **Apple Devices（Apple 设备）** 或 **iTunes**。 |
+| **Windows 发送端** | Windows 11 (x64)<br>[Windows App Runtime 2.6.5 (x64)](https://aka.ms/windowsappsdk/2.6/2.6.5/windowsappruntimeinstall-x64.exe) 或更高版本 | 以绿色便携 ZIP 分发，内含 VC++ 运行库与 `msquic.dll`，解压后请保持目录内文件完整。二进制未经代码签名，校验 `SHA256SUMS.txt` 后若触发 SmartScreen，请点击**详细信息 → 仍要运行**。使用 iPad USB 模式时需另装 **Apple Devices（Apple 设备）** 或 **iTunes**。 |
 | **iPad 接收端** | iPadOS 16.0+<br>*（音频类快捷指令需 iPadOS 17.2+）* | 以未签名 `.ipa` 分发，需使用 AltStore、SideStore、Sideloadly 或 Xcode 自行签名安装（免费 Apple ID 每 7 天需续签；首次打开请允许**本地网络**权限并信任开发者证书）。 |
 
 > [!NOTE]
-> **`v0.1.0` 正式包与 `main` 源码分支差异：** 公开的 **`v0.1.0`** Release（`windows-x64.zip` + `ipad-203-unsigned.ipa`，对应提交 [`9927991a`](https://github.com/lsy223622/HearPort/tree/v0.1.0)）面向 Windows 11 与单台已记住的 iPad（按钮显示为 **配对新 iPad** / **取消配对**）。`main` 分支后续提交新增了多设备管理（**配对设备**、**设置 → 允许多设备同时播放**、**清除所有配对**）及源码态原生 [Android 接收端](android/README.md)。请务必保证电脑与接收端来自同一次 Release 或同一个 CI commit。
+> 请使用来自同一次 Release 或同一个 CI 提交的 Windows 发送端和接收端。Android 的构建步骤和 USB 配置见 [Android 接收端指南](android/README.md)。
 
 <a id="快速上手"></a>
 ## 快速上手
@@ -125,8 +125,7 @@ HearPort 可以把 iPad 变成 Windows 11 电脑的低延迟无线或有线音�
    在电脑上运行 `HearPort.exe`（若 SmartScreen 弹窗，先核对哈希再点**更多信息 → 仍要运行**；若防火墙提示，请放行本地网络 **UDP `52137`**）。同时打开 iPad 上的 **HearPort** 并授予**本地网络**权限。局域网内会通过 DNS-SD（`_hearport._udp`）自动发现电脑；若路由器屏蔽组播，可在连接设置中手动输入电脑**概览 → 连接信息**显示的主机名或 IP 地址。
 
 3. **首次配对（6 位 PIN 码）**  
-   - **下载 `v0.1.0` 的用户**：在 Windows **概览**页点击**配对新 iPad** 生成 6 位临时 PIN 码；在 iPad 点击你的电脑、选择**配对并记住**并输入该 PIN 码即可完成绑定。
-   - **使用 `main` 源码 / Actions 构建的用户**：在 Windows **概览**页点击**配对设备**分别给不同接收端生成 PIN 码；在**设置**中关闭**允许多设备同时播放**时保持“USB 优先 + 单设备独占”，打开后可向多台已配对设备同步推流。
+   在 Windows **概览**页点击**配对设备**。在接收端选择电脑、选择记住配对并输入 PIN 码。在 Windows **设置**中打开**允许多设备同时播放**即可向多台已配对设备推流。关闭时 USB 优先，没有 USB 设备时由最先连上的网络设备播放。
 
 4. **开始播放（Wi-Fi 或 USB）**  
    在 iPad 首页点击已配对的电脑即可推流。如需 USB 有线低延迟直连，请在电脑安装微软商店的 **Apple Devices** 或桌面版 **iTunes**（仅用 Wi-Fi 无需安装），插入数据线、解锁 iPad 并轻点**信任此电脑**——**自动模式**会在 USB 就绪时自动切到有线，拔线后自动回落 Wi-Fi。
@@ -138,7 +137,7 @@ HearPort 可以把 iPad 变成 Windows 11 电脑的低延迟无线或有线音�
 
 - **Windows 音量控制**：托盘弹窗和主窗口的**概览**页为每台已连接设备显示独立音量条。将鼠标悬停在音量条上，滚轮每格调节该设备 5%，也可在托盘弹窗点击对应的喇叭按钮切换静音。双击托盘图标直达**概览**页，右键可打开菜单（**打开 HearPort** / **退出**）。
 - **自动测速调优**：在 iPad 首页长按可用电脑即可发起**自动测试与推荐**（未配对会先提示输入 PIN），按需选择「低延迟」「均衡」或「稳定优先」。测试会短暂暂停当前播放，在局域网内按 ABBA 顺序对比 Datagram / Reliable QUIC 及编码预算，验证完成后仅更新**网络音频**配置并自动恢复播放。
-- **取消配对**：在 iPad 上长按电脑移除配对，或在 Windows **概览**页点击**取消配对**（`main` 分支位于**设置 → 清除所有配对**）。两端都会删除本地凭据；处于连接状态时还会向对端发送一条经过认证的解除通知。遇到明确认证拒绝时会自动停止后台重试但保留凭据（不会因临时断网或超时误删配对）。
+- **取消配对**：在 iPad 上长按电脑移除配对，或在 Windows 使用**设置 → 清除所有配对**。两端都会删除本地凭据，处于连接状态时还会向对端发送经过认证的解除通知。遇到明确认证拒绝时会暂停后台重试并保留凭据，临时断网或超时也会保留凭据。
 - **保持屏幕常亮**：在 iPad 设置中开启**保持屏幕常亮**后，应用处于前台期间不会自动锁屏；自动网络测试运行期间也会保持常亮。
 
 <a id="工作原理"></a>
