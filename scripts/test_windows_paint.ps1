@@ -102,7 +102,7 @@ Invoke-NamedElement $root @('Apply', '应用')
 $null = Wait-NamedElement $root @('Enter a UDP port from 1 to 65535.', '请输入 1 至 65535 之间的 UDP 端口。')
 Invoke-NamedElement $root @('Cancel', '取消')
 Select-Page $root 'OverviewPage'
-$null = Wait-NamedElement $root @('Pair new iPad', '配对新 iPad', 'Unpair iPad', '取消配对')
+$null = Wait-NamedElement $root @('Pair device', '配对设备') ([System.Windows.Automation.ControlType]::Button)
 Write-Output 'WinUI navigation, audio source options, network dialog and UDP validation verified'
 [HearPortPaintCheck]::ToggleTrayPopup($ProcessId)
 $popup = [IntPtr]::Zero
@@ -141,7 +141,7 @@ for ($attempt = 0; $attempt -lt 60 -and $popup -eq [IntPtr]::Zero; ++$attempt) {
 }
 if ($popup -eq [IntPtr]::Zero) { throw 'WinUI tray popup did not reopen' }
 $window = [System.Windows.Automation.AutomationElement]::FromHandle($popup)
-$null = Wait-NamedElement $window @('Adjust iPad volume', '调节 iPad 音量')
+if ($window.FindFirst($tree, $slider)) { throw 'Reopening the disconnected flyout exposes a volume slider' }
 $null = Wait-NamedElement $window @('Stop', '停止') ([System.Windows.Automation.ControlType]::Button)
 Invoke-NamedElement $window @('Settings', '设置')
 $null = Wait-NamedElement $root @('Run when I sign in to Windows', '登录 Windows 后自动运行')
@@ -154,8 +154,8 @@ for ($attempt = 0; $attempt -lt 60 -and $popup -eq [IntPtr]::Zero; ++$attempt) {
 if ($popup -eq [IntPtr]::Zero) { throw 'WinUI tray popup did not open from settings' }
 $window = [System.Windows.Automation.AutomationElement]::FromHandle($popup)
 Invoke-NamedElement $window @('Overview', '概览')
-$null = Wait-NamedElement $root @('Pair new iPad', '配对新 iPad', 'Unpair iPad', '取消配对')
+$null = Wait-NamedElement $root @('Pair device', '配对设备') ([System.Windows.Automation.ControlType]::Button)
 Select-Page $root 'SettingsPage'
 [HearPortPaintCheck]::DoubleClickTray($ProcessId)
-$null = Wait-NamedElement $root @('Pair new iPad', '配对新 iPad', 'Unpair iPad', '取消配对')
+$null = Wait-NamedElement $root @('Pair device', '配对设备') ([System.Windows.Automation.ControlType]::Button)
 Write-Output 'Tray power control, settings and double-click overview navigation verified'
